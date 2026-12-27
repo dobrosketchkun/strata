@@ -107,9 +107,9 @@ def fracture(cells, point, r, stone, rng):
     px, py = point
     vertical = not stone and vertical_grain(cells, round(px), round(py))
     scale = np.array(
-        [1.0, 1.0] if stone else ([1.0, 0.53] if vertical else [0.53, 1.0])
+        [1.0, 1.0] if stone else ([1.0, 0.69] if vertical else [0.69, 1.0])
     )
-    reach = r * (0.85 if stone else 1.02)
+    reach = r * (0.85 if stone else 0.80)
     coords = np.array(sorted(cells))
     d = (coords + 0.5 - point) * scale
     radius = np.linalg.norm(d, axis=1)
@@ -126,7 +126,7 @@ def fracture(cells, point, r, stone, rng):
     metric = d[selected].copy()
     if not stone:
         metric[:, int(vertical)] *= 0.48
-    count = max(1, min(40, len(coords) // (19 if stone else 25)))
+    count = max(1, min(40, len(coords) // (19 if stone else 42)))
     seeds = metric[rng.choice(len(coords), count, replace=False)]
     labels = np.argmin(((metric[:, None] - seeds) ** 2).sum(2), axis=1)
     buckets = [set() for _ in seeds]

@@ -1,5 +1,6 @@
 import numpy as np
 import pymunk as pm
+import materials as mat
 from solver import W, H, TILE, LIMIT, DT
 from materials import WATER, SAND, OIL, FIRE, SMOKE, GAS, LAVA, SNOW, BURNING, LIFETIMES
 
@@ -22,7 +23,7 @@ class World:
         self.space.on_collision(1, None, begin=self.contact)
         self.geometry_dirty = True
         self.moving = {}
-        self.wood, self.rock = set(), set()
+        self.wood, self.rock, self.inert = set(), set(), set()
         self.params = [96.0, 850.0, 10.0, 0.85, 0.0, 0.0]
         self.overflow = False
         self.frame = 0
@@ -76,6 +77,68 @@ class World:
             self.fill(232, 150, 78, 28, SNOW)
             self.fill(16, 38, 65, 12, GAS)
             self.fill(16, 152, 14, 7, FIRE)
+        elif scene == 6:
+            # Separate pans for the two steps of transmutation.
+            for x in (0, 105, 210):
+                rect(self.rock, x // 5 + 20, 22, 1, 14)
+            self.fill(8, 150, 84, 28, SAND)
+            self.fill(115, 150, 84, 28, mat.ORE)
+            self.fill(220, 151, 84, 26, WATER)
+            self.fill(231, 66, 60, 10, mat.GOLD)
+        elif scene == 7:
+            rect(self.rock, 0, 5, 29, 1)
+            rect(self.rock, 35, 5, 29, 1)
+            rect(self.rock, 31, 22, 2, 14)
+            self.fill(5, 144, 145, 35, WATER)
+            self.fill(171, 144, 144, 35, mat.GEL)
+        elif scene == 8:
+            # A suspended bridge over a chain of charges.
+            rect(self.rock, 0, 17, 4, 19)
+            rect(self.rock, 60, 17, 4, 19)
+            rect(self.wood, 4, 17, 56, 2)
+            rect(self.wood, 4, 32, 56, 1)
+            self.fill(30, 152, 260, 6, mat.SPARK)
+            for x in range(35, 290, 48):
+                self.fill(x, 138, 14, 13, mat.SPARK)
+                self.fill(x, 58, 16, 26, SAND)
+        elif scene == 9:
+            rect(self.rock, 0, 17, 29, 2)
+            rect(self.rock, 35, 17, 29, 2)
+            self.fill(10, 45, 118, 34, mat.FLOAT)
+            self.fill(194, 98, 114, 32, SAND)
+            self.fill(8, 159, 145, 20, WATER)
+        elif scene == 10:
+            rect(self.rock, 0, 20, 64, 2)
+            rect(self.rock, 28, 8, 2, 12)
+            rect(self.wood, 41, 22, 2, 14)
+            self.fill(8, 76, 125, 22, WATER)
+            self.fill(225, 135, 80, 40, SAND)
+        elif scene == 11:
+            rect(self.rock, 31, 17, 2, 19)
+            self.fill(5, 143, 145, 34, WATER)
+            self.fill(171, 143, 142, 34, LAVA)
+        elif scene in (12, 13):
+            # Keep inner dimensions identical while changing the wall itself.
+            for left in (42, 202):
+                wall = self.inert if scene == 12 and left == 202 else self.rock
+                thickness = 7 if scene == 12 else (2 if left == 42 else 8)
+                wall.update(
+                    (i, j)
+                    for i in range(left - thickness, left + 76 + thickness)
+                    for j in range(32, 162 + thickness)
+                    if i < left or i >= left + 76 or j >= 162
+                )
+                self.fill(left + 2, 130, 72, 30, SAND)
+                depth = 73 if scene == 12 else 111
+                self.fill(left + 2, 125 - depth, 72, depth, WATER)
+        self.rebuild()
+
+    def add_wall(self, rect):
+        x, y, width, height = rect
+        cells = {(i, j) for i in range(x, x + width) for j in range(y, y + height)}
+        self.rock -= cells
+        self.wood -= cells
+        self.inert.update(cells)
         self.rebuild()
 
     def fill(self, x, y, w, h, m):
@@ -91,7 +154,7 @@ class World:
         new[:, :2] = np.clip(new[:, :2], 0.51, [W - 0.51, H - 0.51])
         new[:, 4] = m
         # Slot 5 holds a persistent wall-contact offset for sand, lifetime for gas.
-        if m in (SAND, SNOW):
+        if m in (SAND, SNOW) or mat.ORE <= m <= mat.SPARK:
             new[:, 5] = self.rng.uniform(0, 0.06, len(points))
         elif m in LIFETIMES:
             new[:, 5] = self.rng.uniform(*LIFETIMES[m], len(points))
@@ -118,21 +181,25 @@ class World:
 
     def rebuild(self, release=True):
         if release:
+            supports = self.rock | self.inert
             for g in groups(self.wood):
                 if not any(
-                    y == H - 1 or any((x + a, y + b) in self.rock for a, b in NEIGHBORS)
+                    y == H - 1 or any((x + a, y + b) in supports for a, b in NEIGHBORS)
                     for x, y in g
                 ):
                     self.wood -= g
                     self.detach(g)
-        self.statics = self.rock | self.wood
-        wanted = set(mesh(self.statics))
+        self.statics = self.rock | self.wood | self.inert
+        inert_boxes = set(mesh(self.inert))
+        wanted = set(mesh(self.rock | self.wood)) | inert_boxes
         for key in self.static_boxes.keys() - wanted:
             self.space.remove(self.static_boxes.pop(key)[1])
         for key in wanted - self.static_boxes.keys():
             self.static_boxes[key] = rectangle(
                 self.space, self.space.static_body, key, pm.Vec2d(0, 0)
             )
+        for key, (_, shape, _, _) in self.static_boxes.items():
+            shape.collision_type = 2 if key in inert_boxes else 0
         self.geometry_dirty = True
         self.fixed = [
             (*pos, 0, 0, 1, 0, a, b) for pos, _, a, b in self.static_boxes.values()
@@ -142,6 +209,13 @@ class World:
             for cells, stone in [(self.rock, True), (self.wood, False)]
             if cells
         ]
+
+        if self.inert:
+            x, y = np.array(list(self.inert)).T
+            stripe = ((x + y) % 8 < 3)[:, None]
+            self.colors.insert(
+                0, ((x, y), np.where(stripe, [63, 118, 129], [100, 177, 181]))
+            )
 
     def contact(self, arbiter, space, data):
         # Queue damage until the space is unlocked. Only hard, closing impacts count.
@@ -162,7 +236,7 @@ class World:
         speed *= min(1.0, (reduced_mass / 28.0) ** 0.5)
         for body in (a, b):
             piece = self.moving.get(body)
-            if piece and len(piece.cells) >= 50 and speed > (90 if piece.stone else 82):
+            if piece and len(piece.cells) >= 50 and speed > (90 if piece.stone else 98):
                 if body not in self.impacts or speed > self.impacts[body][0]:
                     self.impacts[body] = (speed, body.world_to_local(p) + piece.origin)
 
@@ -241,10 +315,10 @@ class World:
             del self.moving[body]
             self.geometry_dirty = True
 
-    def cut(self, point, r, blast=False, wood_only=False, chisel=False):
+    def cut(self, point, r, blast=False, wood_only=False, chisel=False, corrode=False):
         point = pm.Vec2d(*point)
         energy = 48 if blast else 12 if chisel else 0
-        if not wood_only and not chisel:
+        if not wood_only and not chisel and not corrode:
             d = self.p[:, :2] - point
             dist = np.linalg.norm(d, axis=1)
             if blast:
@@ -266,6 +340,14 @@ class World:
             local = body.world_to_local(point) + piece.origin
             self.damage_body(body, local, r, energy)
         changed = False
+        if self.inert and not (blast or wood_only or chisel or corrode):
+            hit = {
+                k
+                for k in self.inert
+                if (k[0] + 0.5 - point.x) ** 2 + (k[1] + 0.5 - point.y) ** 2 <= r * r
+            }
+            self.inert -= hit
+            changed = bool(hit)
         for cells, stone in [(self.wood, False), (self.rock, True)]:
             if not cells or (wood_only and stone):
                 continue
@@ -308,7 +390,7 @@ class World:
         xy = self.p[hot, :2].astype(int) // 4
         mask = np.zeros_like(self.heat, dtype=bool)
         mask[tuple(xy.T)] = True
-        self.heat[mask] = np.minimum(1.5, self.heat[mask] + 0.28)
+        self.heat[mask] = np.minimum(1.5, self.heat[mask] + 0.20)
         water = self.p[kind == WATER, :2].astype(int) // 4
         self.heat[tuple(water.T)] = 0
         # Fuel burns in place and feeds a smaller number of rising flames.
@@ -385,6 +467,45 @@ class World:
             boxes[:, 4], boxes[:, 5] = c, s
         return self.boxes
 
+    def alchemy(self, boxes):
+        s = self.solver
+        s.react(self.p, boxes, self.frame // 4)
+        kind = self.p[:, 4]
+        lit = np.flatnonzero((kind == mat.SPARK) & (self.p[:, 7] > 0))
+        if len(lit):
+            point = self.p[lit[0], :2].copy()
+            dist = np.linalg.norm(self.p[:, :2] - point, axis=1)
+            powder = kind == mat.SPARK
+            burn = powder & (dist < 12)
+            self.p[powder & (dist < 18), 7] = 1.0
+            self.p[burn, 4] = FIRE
+            self.p[burn, 5] = self.rng.uniform(0.6, 1.5, burn.sum())
+            self.p[burn, 7] = 0.0
+            if burn.sum() >= 8:
+                self.cut(point, min(13, 3 + burn.sum() ** 0.5), blast=True)
+        # Consume etchant at solid surfaces in small bites, leaving the other
+        # particles untouched. Use the collision mesh for moving surfaces too.
+        if self.frame % 12 == 0:
+            ids = np.flatnonzero(kind == mat.ETCH)
+            if len(ids):
+                for i in self.rng.choice(ids, min(len(ids), 48), replace=False):
+                    q = tuple(self.p[i, :2])
+                    hit = self.space.point_query_nearest(q, 1.4, pm.ShapeFilter())
+                    if (
+                        hit is None
+                        or isinstance(hit.shape, pm.Segment)
+                        or hit.shape.collision_type == 2
+                    ):
+                        continue
+                    contact = hit.point
+                    spent = (kind == mat.ETCH) & (
+                        np.linalg.norm(self.p[:, :2] - contact, axis=1) < 4
+                    )
+                    self.p[spent, 4] = SMOKE
+                    self.p[spent, 5] = 6.0
+                    self.cut(contact, 3, corrode=True)
+                    break
+
     def tick(self):
         self.space.gravity = (0, self.params[0])
         self.frame += 1
@@ -401,6 +522,8 @@ class World:
                     body.apply_impulse_at_world_point(
                         tuple(dynamic[i]), tuple(boxes[len(self.fixed) + i, :2])
                     )
+            if self.frame % 4 == 0 and (self.p[:, 4] >= mat.ORE).any():
+                self.alchemy(boxes)
             expired = (self.p[:, 4] == SMOKE) & (self.p[:, 5] <= 0)
             if expired.any():
                 self.p = self.p[~expired]
@@ -415,5 +538,5 @@ class World:
 
         for body, (speed, point) in self.impacts.items():
             if body in self.moving:
-                self.damage_body(body, point, min(9, speed * 0.07), speed * 0.23)
+                self.damage_body(body, point, min(8, speed * 0.05), speed * 0.23)
         self.impacts.clear()

@@ -2,39 +2,50 @@
 
 Double-click run.bat or run .\run.bat from PowerShell. The first start can take a while as Taichi compiles kernels. Use .\run.bat --cpu for the CPU backend.
 
-## Try these
+## Controls
 
-- F1 Breakwater. Blast both pillars near their midpoints. Cut the falling deck again with right drag. Pause and use period for single steps.
-- F2 Dam release. Put fire on the violet oil, then erase a gap low in the timber dam. Watch the water push the loose timber.
-- F3 Hourglass. Change friction or cohesion while grains flow. Erase part of the funnel.
-- F4 Empty tank. Paint stone, then drag timber outward from it. Timber with no four-connected path to stone or the floor drops on mouse release.
-- F5 Firebox. Watch the oil pan ignite, light the green cloud under the left roof, then pour lava into the water and snow. Start paused with .\run.bat --scene 5 --paused.
+Click a scene to load it and select a suggested brush. Use the arrows, scrollbar or mouse wheel over the experiment list to browse all thirteen scenes. Select Matter or Alchemy to switch palettes. Hover over a brush to read its effect.
 
-## Reactions and brushes
+Drag in the tank to paint. Right-drag chisels stone and timber. Erase removes matter cleanly. Use the Brush slider or the wheel over the tank to change the radius. Pause, Step and Reset are clickable. Step advances one physics tick and stays paused.
 
-Hover over any brush for a hint. The original number keys still work.
+## Fixed containers
 
-| Key | Brush | Behavior |
-| --- | --- | --- |
-| Q | Smoke | Drifts with the wind, pools under roofs and fades after 24 to 38 seconds |
-| W | Steam | Rises quickly and condenses into water after 9 to 15 seconds |
-| E | Fuel gas | Rises, accumulates and ignites after brief heat exposure |
-| L | Lava | Melts snow, boils water, ignites fuel and cools into rock grains in sustained contact with water |
-| N | Snow | Cohesive grains that melt under heat |
-| C | Chisel | Splits timber and stone with debris |
+Choose Inert wall and drag to preview a straight segment. Release to place it. The longest drag axis determines orientation and the brush radius sets half the wall thickness. Only Erase removes these walls. Stone also stays fixed under sand and water, but can be cut, blasted or corroded.
 
-Oil needs roughly 0.3 seconds of continuous flame exposure to ignite. Burning oil feeds flames for 3 to 5 seconds per particle. Water quenches fire and can extinguish burning oil. Timber heats in local patches before material burns away.
+## Experiments
 
-Left drag paints. Right drag chisels a solid into physical fragments. Tool 8 still removes matter cleanly. Wheel changes brush radius. Keys 1 through 8 select water, sand, oil, fire, stone, timber, blast and erase. Space pauses, R reloads the scene and slider defaults, Escape exits.
+| Scene | What to try |
+| --- | --- |
+| Breakwater | Blast both supports and chisel the falling deck. |
+| Dam release | Cut a gap in the dam or light the oil. |
+| Hourglass | Widen the throat and vary friction while sand falls. |
+| Empty tank | Build a timber beam from stone. Unsupported wood falls when released. |
+| Firebox | Light the gas under the roof. Try pouring lava onto water or snow. |
+| Gold foundry | Pour elixir over sand in the left pan to make pink ore. Heat it with fire or lava for gold. Compare the finished grains with sand in water. |
+| Bloom vats | Drop spores into water. The resulting gel spreads through water and releases fuel gas when heated. |
+| Chain reaction | Light the red powder trail or pour water over a section to spoil the fuse. |
+| Inversion | Wet the sky dust at the ceiling to make ordinary sand. |
+| Breach | Pour etchant on a stone shelf. It consumes stone and timber until spent. Water neutralizes it. |
+| Cold front | Frost salt turns water into snow and lava into rock grains. Heat melts the salt. |
+| Settling tanks | Pour sand into matching tanks. The left tank is stone and the striped right tank is inert. Compare their response to Blast. |
+| Deep tanks | Two stone tanks with equal interior dimensions and water volumes. Compare 2-pixel walls on the left with 8-pixel walls on the right. |
+
+Start the foundry paused with .\run.bat --scene 6 --paused.
+
+## Reactions
+
+Snow clumps float on water and melt near fire or lava. Smoke drifts and collects under ceilings for 24 to 38 seconds. Steam condenses after 9 to 15 seconds. Oil needs roughly 0.3 seconds of sustained flame exposure to ignite. Burning oil feeds flames for 3 to 5 seconds per particle. Water quenches fire and can extinguish burning oil. Timber heats in local patches before material burns away.
+
+Alchemy is fictional. Reactions use nearby particles every four physics ticks, with a separate corrosion pass every twelve ticks. Products can feed the next reaction.
 
 ## Implementation
 
-- solver.py runs a Taichi grid search, density, forces and contact integration. The liquid model uses a compact SPH-style density kernel and a repulsive core. Sand uses damped contacts, capped sliding friction and drag.
+- solver.py runs a Taichi grid search, density, forces and contact integration. The liquid model uses a compact SPH-style density kernel and a repulsive core. Sand uses damped contacts, capped sliding friction and drag. A softer sand-water contact allows fluid samples to move through the grain bed. Overlapping grains render over water with a wet tint regardless of pour order.
 - solids.py stores the shape of each solid at one grain per pixel. It merges filled areas into collision rectangles and splits damage into elongated timber splinters or compact stone chips. Fine debris uses sand contacts and keeps its material color.
 - world.py handles the Pymunk bodies and splits timber into connected components when cut. Particle collision impulses transfer back to bodies once per frame. Fire ignites oil, erodes nearby timber and produces vapor on water contact.
 - main.py runs the pygame-ce interface. Water rendering fills small gaps. The simulation targets 60 fixed ticks per real second independently of rendering. Each tick runs three 1/180 second substeps in a single Taichi call. At 20 FPS the loop normally runs three ticks per frame. It allows up to four ticks per frame and retains up to 200 ms of backlog to keep input responsive after stalls. Sustained overload can still slow the simulation.
 
-The world is 320 by 180 units. Collision rectangles span at most 5 by 5 grains. The particle budget is 60,000. Cells scan up to 48 particles or 40 collision rectangles. Excess neighbors are skipped. Dense piles can creep and fast bodies can leak particles. Stone cut away from boundary-connected terrain can fall. Independently painted stone platforms stay anchored. Hard impacts can fracture moving bodies of at least 50 grains. Stone is heavier and has a higher impact threshold than wood. Lightweight chips transfer less impact energy. Small fragments become loose grains. At 180 moving bodies, new chips become loose grains. The model does not calculate bending or fracture under sustained loads. Wind is a global force. Reactions use particle exposure timers and a coarse heat grid for wood. Smoke and steam are buoyant particles with local repulsion. There is no oxygen or air-pressure model. There is no chunk streaming or sleeping terrain conversion.
+The world is 320 by 180 units. Collision rectangles span at most 5 by 5 grains. The particle budget is 60,000. Cells scan up to 192 particles or 40 collision rectangles. Excess neighbors are skipped. Dense piles can creep and fast bodies can leak particles. Stone cut away from boundary-connected terrain can fall. Independently painted stone platforms stay anchored. Hard impacts can fracture moving bodies of at least 50 grains. Stone is heavier. Timber withstands moderate landings and splits along its grain under hard impacts. Lightweight chips transfer less impact energy. Small fragments become loose grains. At 180 moving bodies, new chips become loose grains. The model does not calculate bending or fracture under sustained loads. Wind is a global force. Reactions use particle exposure timers and a coarse heat grid for wood. Smoke and steam are buoyant particles with local repulsion. There is no oxygen or air-pressure model. There is no chunk streaming or sleeping terrain conversion.
 
 ## Recreate and test
 
@@ -44,6 +55,8 @@ The world is 320 by 180 units. Collision rectangles span at most 5 by 5 grains. 
     .venv\Scripts\python.exe main.py --test
 
 The last command renders 100 frames using SDL's dummy driver and writes preview.png. Use --scene 2 or --scene 3 to change the benchmark.
+
+For a longer settling test, run .\.venv\Scripts\python.exe check.py --soak. It adds a second pour after one simulated minute and checks grain depth and the exact stone outline every minute for another 30 minutes.
 
 ## Real-time stress test
 

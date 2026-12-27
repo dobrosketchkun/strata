@@ -19,3 +19,19 @@ LIFETIMES = {
     STEAM: (9.0, 15.0),
     BURNING: (3.0, 5.0),
 }
+
+# Fictional reagents and their products. Keep the granular range contiguous.
+ORE, GOLD, SPORE, FROST, FLOAT, SPARK, ELIXIR, GEL, ETCH = range(10, 19)
+COLORS.extend(
+    [
+        "#ed789a",
+        "#ffea42",
+        "#a2dc45",
+        "#97e5ff",
+        "#c697ff",
+        "#ff624b",
+        "#ff4db4",
+        "#24ce85",
+        "#d7f345",
+    ]
+)

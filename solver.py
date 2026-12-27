@@ -1,4 +1,5 @@
 import taichi as ti
+from materials import ORE, GOLD, SPORE, FROST, FLOAT, SPARK, ELIXIR, GEL, ETCH
 from materials import WATER, SAND, OIL, FIRE, SMOKE, STEAM, GAS, LAVA, SNOW, BURNING
 
 
@@ -9,11 +10,17 @@ def airborne(m):
 
 @ti.func
 def granular(m):
-    return m == SAND or m == SNOW
+    return m == SAND or m == SNOW or ORE <= m <= SPARK
+
+
+@ti.func
+def grain_mass(m):
+    # Liquid pressure and impulses on rigid surfaces must use the same mass.
+    return 0.58 if m == SNOW else (5.0 if m == GOLD else 2.5)
 
 
 W, H, TILE = 320, 180, 5
-LIMIT, CAP = 60000, 48
+LIMIT, CAP = 60000, 192
 DT = 1 / 180
 V = ti.math.vec2
 arr = ti.types.ndarray(dtype=ti.f32, ndim=2)
@@ -31,6 +38,7 @@ class Solver:
         self.blocks = ti.field(int, shape)
         self.tiles = ti.field(int, (*shape, 40))
         self.overflow = ti.field(int, ())
+        self.product = ti.field(int, LIMIT)
 
     @ti.func
     def pos(self, p: ti.template(), i):
@@ -73,7 +81,12 @@ class Solver:
                 for k in range(ti.min(CAP, self.count[c])):
                     j = self.ids[c, k]
                     if not airborne(p[j, 4]):
-                        rho += ti.max(0.0, 1.0 - (x - self.pos(p, j)).norm() / 2) ** 2
+                        # Reduce available pore volume for water inside packed sand.
+                        volume = 1.45 if p[i, 4] == WATER and p[j, 4] == SAND else 1.0
+                        rho += (
+                            volume
+                            * ti.max(0.0, 1.0 - (x - self.pos(p, j)).norm() / 2) ** 2
+                        )
             self.rho[i] = rho
 
     @ti.func
@@ -102,6 +115,10 @@ class Solver:
                     rise = 40.0
                 drift = 14 * ti.sin(x.y * 0.19 + p[i, 5] * 3 + i * 0.37)
                 acc = V(wind * 1.6 + drift, -rise) - v * 2.3
+            elif m == FLOAT:
+                acc = V(wind * 0.25, -gravity * 0.75) - v * 1.8
+            elif m == GEL:
+                acc -= v * 5.0
             elif m == LAVA:
                 acc -= v * 3.0
             elif m == SNOW:
@@ -129,7 +146,27 @@ class Solver:
                         elif not airborne(other):
                             rel = self.vel(p, j) - v
                             w = 1 - r * 0.5
-                            if granular(m) and granular(other):
+                            if (m == SAND and other == WATER) or (
+                                m == WATER and other == SAND
+                            ):
+                                # Water represents a volume of fluid, not a hard bead.
+                                # Use the fluid pressure only, with a small soft core
+                                # so water can drain through gaps in a packed bed.
+                                liquid = i if m == WATER else j
+                                pore_pressure = pressure * ti.max(
+                                    0.0, self.rho[liquid] - 2.425
+                                )
+                                drag = ti.min(14.0, visc) * w
+                                force = (
+                                    n
+                                    * (
+                                        0.72 * pore_pressure * w
+                                        + 1800.0 * ti.max(0.0, 0.58 - r)
+                                    )
+                                    + drag * rel
+                                )
+                                acc += force if m == WATER else force / 2.5
+                            elif granular(m) and granular(other):
                                 if r < 1.08:
                                     normal = rel.dot(n)
                                     load = ti.max(0.0, 18000 * (1.08 - r) + 32 * normal)
@@ -149,7 +186,7 @@ class Solver:
                                 )
                                 mass = 1.0
                                 if granular(m):
-                                    mass = 2.5
+                                    mass = grain_mass(m)
                                 elif m == LAVA:
                                     mass = 2.1
                                 elif m == OIL or m == BURNING:
@@ -158,7 +195,14 @@ class Solver:
                                     n * (f * w + 5000 * ti.max(0.0, 0.87 - r))
                                     + (
                                         visc
-                                        + (18.0 if m == LAVA or other == LAVA else 0.0)
+                                        + (
+                                            18.0
+                                            if m == LAVA
+                                            or other == LAVA
+                                            or m == GEL
+                                            or other == GEL
+                                            else 0.0
+                                        )
                                     )
                                     * w
                                     * rel
@@ -250,7 +294,7 @@ class Solver:
                         v += delta
                         scale = 1.0
                         if granular(m):
-                            scale = 2.5
+                            scale = grain_mass(m)
                         elif airborne(m):
                             scale = 0.01
                         for axis in ti.static(range(2)):
@@ -281,3 +325,56 @@ class Solver:
             self.density(p)
             self.forces(p, gravity, pressure, visc, friction, cohesion, wind)
             self.move(p, boxes, impulses, friction)
+
+    @ti.kernel
+    def react(self, p: arr, boxes: arr, cycle: int):
+        # One synchronous reaction generation per pass. A catalyst or flame
+        # can affect immediate neighbors only, even in a densely packed tank.
+        self.index(p, boxes)
+        for i in range(p.shape[0]):
+            m = ti.cast(p[i, 4], int)
+            x = self.pos(p, i)
+            neighbors = 0
+            for a, b in ti.ndrange(3, 3):
+                c = ti.cast(x / 2, int) + ti.Vector([a, b])
+                for k in range(ti.min(CAP, self.count[c])):
+                    j = self.ids[c, k]
+                    if i != j and (x - self.pos(p, j)).norm_sqr() < 3.61:
+                        neighbors |= 1 << ti.cast(p[j, 4], int)
+            hot = (neighbors & ((1 << FIRE) | (1 << LAVA) | (1 << BURNING))) != 0
+            nxt = m
+            if m == SAND and p[i, 6] == 0 and neighbors & (1 << ELIXIR):
+                nxt = ORE
+            elif m == ORE and hot:
+                nxt = GOLD
+            elif m == WATER:
+                if neighbors & (1 << FROST):
+                    nxt = SNOW
+                elif neighbors & ((1 << SPORE) | (1 << GEL)) and (i + cycle) % 3 == 0:
+                    nxt = GEL
+            elif m == SPORE and neighbors & (1 << WATER):
+                nxt = GEL
+            elif m == GEL and hot:
+                nxt = GAS
+            elif m == FLOAT and neighbors & (1 << WATER):
+                nxt = SAND
+            elif m == FROST and hot:
+                nxt = WATER
+            elif m == LAVA and neighbors & (1 << FROST):
+                nxt = SAND
+            elif m == ETCH and neighbors & (1 << WATER):
+                nxt = WATER
+            elif m == SPARK:
+                if neighbors & (1 << WATER):
+                    nxt = SAND
+                elif hot:
+                    # Latch ignition for the rigid-body explosion pass.
+                    p[i, 7] = 1.0
+            self.product[i] = nxt
+        for i in range(p.shape[0]):
+            m = self.product[i]
+            if m != p[i, 4]:
+                p[i, 6] = 2.0 if p[i, 4] == LAVA else 0.0
+                p[i, 4] = m
+                p[i, 5] = 0.01 * (i % 7) if granular(m) else 0.0
+                p[i, 7] = 0.0
