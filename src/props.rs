@@ -127,7 +127,7 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
             prop.spawn(w, p - start + offset);
         }
     }
-    if (0..=3).contains(&k.0) && (0..=2).contains(&k.1) {
+    if (0..=4).contains(&k.0) && (0..=2).contains(&k.1) {
         return;
     }
     let mut rng = fastrand::Rng::with_seed(

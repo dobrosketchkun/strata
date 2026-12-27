@@ -17,6 +17,8 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 
 ## The Sump
 
+The camera starts on **Wide**. Use the mouse wheel over the mine or click **−** and **+** below the view to switch between Wide (384 × 216), Mid (288 × 162) and Close (192 × 108). Close is the original view. You can change zoom while paused.
+
 Walk with A/D or the arrow keys. Use W or Space to rise and S to descend. Hold the right button to fly toward the pointer. Click Hover for unlimited flight without gravity. Hold the left button to blast. The first solid along the shot takes the hit. Point at a pixel to inspect it below the view. Home returns to the landing without resetting the mine. Pause stops the simulation.
 
 Click **Kick** to switch the left button between kicking and blasting. Aim at a nearby object and hold to repeat. Middle-click or hold E for a kick without changing modes. You can kick loose pieces of broken structures too.
@@ -29,9 +31,31 @@ Click **Kick** to switch the left button between kicking and blasting. Aim at a 
 
 More props appear in open spaces throughout the mine. Moving props, damaged chains and armed kegs retain their state when you leave and return.
 
-Run `expedition.bat --seed 123` to explore a different mine. Try draining the reservoir on the right and cutting the bridge, or shoot down a suspended skip. The invulnerable miner can stand on fallen pieces. Terrain generates in every direction from warped noise and scattered landmarks. Seeds are repeatable within Rust. The Rust random generator and rigid-body solver differ from Python, so placement and trajectories can vary between implementations.
+### Creatures
 
-The 192 by 108 camera looks into a 480 by 420 simulation window containing 42 chunks. Chunks leaving this window freeze. Terrain and particles go into compressed temporary files. Detached bodies freeze in memory by their center chunk and retain their shape, motion and orientation. Smoke vents at the far edge. Other matter can accumulate there. Local wood heat outside the window is discarded. The expedition lasts until you quit.
+Move away from the landing to draw their attention. Watch for the attack cue, then dodge, take cover or kick to interrupt the attack. A blast hits the first creature or solid in its path. Fire, explosions and fast-moving debris can hurt creatures too.
+
+| Creature | First encounter | Attack |
+| --- | --- | --- |
+| Pit tick | Near the left hopper | A small ground hunter that leaps at you |
+| Razorwing | Above the hopper | Circles near you and dives at the spot where it saw you |
+| Cinder eye | Above the right reservoir | Hovers at a distance and shoots fire bolts |
+| Crag ox | Beyond the reservoir | A heavy ground charger that can smash timber |
+| Spitcap | Farther along the right passage | Backs away and lobs etchant over low obstacles |
+
+Water stops both kinds of projectile. Fire bolts turn a little water into steam. Each creature keeps its health and position when its chunk unloads. Kills last for the rest of the expedition.
+
+Wounded creatures bleed. On death they leave clumps of meat and pools of blood that you can inspect, scatter with a blast or wash away. Pit ticks and crag oxen bleed red, razorwings violet, cinder eyes orange and spitcaps green. Blood quenches fire bolts. Sustained heat turns blood to steam and chars meat until it smokes.
+
+The miner has 100 HP and gets a brief reprieve after each hit. Only creature attacks cost HP. Click **Home** to heal or **Return to landing** after defeat. Both preserve the mine and give you two seconds of protection.
+
+### Exploring
+
+Run `expedition.bat --seed 123` to explore a different mine. Try draining the reservoir on the right and cutting the bridge, or shoot down a suspended skip. The miner can stand on fallen pieces. Terrain generates in every direction from warped noise and scattered landmarks. Seeds are repeatable within Rust. The Rust random generator and rigid-body solver differ from Python, so placement and trajectories can vary between implementations.
+
+The simulation follows the camera with a 9 × 9 grid of 80 × 60 chunks. This keeps a border of active terrain around even the widest view, so particles can move between chunks before they come into sight. Zooming leaves the same 720 × 540 area active. Each chunk reuses its collision geometry until its terrain changes.
+
+Chunks leaving this window freeze. Terrain and particles go into compressed temporary files. The game spreads writes over subsequent ticks and finishes any pending writes before the next shift. Detached bodies freeze in memory by their center chunk and retain their shape, motion and orientation. Smoke vents at the far edge. Other matter can accumulate there. Local wood heat outside the window is discarded. The expedition lasts until you quit.
 
 ## Physics and verification
 
@@ -44,8 +68,11 @@ cargo test --locked --release -- --test-threads=1
 cargo test --locked --release --lib soak -- --ignored --nocapture
 .\run.bat --check
 .\expedition.bat --check
+.\expedition.bat --bench
 .\run.bat --stress 20
 .\run.bat --stress 60
 ```
+
+The Expedition benchmark starts at X −344, Y −401 in Wide view. It measures hovering, repeated blasts, then diagonal flight while firing. It reports average simulation and CPU drawing times, frame time percentiles and the number of samples over 16.67 ms. Each sample includes one physics tick and one render into the pixel buffer. Window presentation, GPU uploads and catch-up ticks are excluded. The flight path can vary slightly with impacts.
 
 The optional soak test simulates a delayed sand pour and 30 further minutes of settling. The stress runs trigger five blasts over six seconds and report simulation time, frame rate and frame latency. Use `--test` with either launcher to render headless PNGs into `target/previews/`. Use `--capture` to capture the desktop interface and exit.

@@ -1,6 +1,6 @@
 use crate::{
     fluid::COLORS,
-    mine::{Input, Mine, START, VIEW},
+    mine::{Input, Mine, Zoom, DISPLAY, START, VIEW},
     scenes::*,
     view::{color, mine_frame, Canvas},
     world::Tool,
@@ -357,21 +357,52 @@ pub async fn sandbox() {
 pub async fn expedition(seed: u32) {
     let mut frames = 0;
     let mut g = Mine::new(seed);
-    let mut canvas = Canvas::new(VIEW);
-    let texture = canvas.texture();
+    let mut canvas = Canvas::new(g.zoom.size());
+    let mut texture = canvas.texture();
+    let display = xy(DISPLAY);
     let bg = Canvas::background(seed);
     let mut clock = Clock::default();
     let mut paused = arg("--paused");
     let mut queued = None;
     let mut kick_mode = false;
     let mut kick = None;
+    let mut attacking = false;
     let mut target = START + v(40., 0.);
     loop {
         let m = ui(v(1152., 716.));
-        let inside = Rect::new(0., 0., 1152., 648.).contains(m);
+        let inside = point_in(m, display);
         let click = is_mouse_button_pressed(MouseButton::Left);
-        if inside {
-            target = g.viewport() + m / 6.;
+        let down = g.health == 0;
+        let mut wheel = if inside { mouse_wheel().1 } else { 0. };
+        if button(Rect::new(595., 683., 34., 29.), "-", false, m) {
+            wheel = -1.;
+        }
+        if button(Rect::new(692., 683., 34., 29.), "+", false, m) {
+            wheel = 1.;
+        }
+        let zoom = g.zoom.step(wheel);
+        if zoom != g.zoom {
+            g.zoom = zoom;
+            canvas = Canvas::new(zoom.size());
+            texture = canvas.texture();
+        }
+        fit(
+            match zoom {
+                Zoom::Wide => "Wide",
+                Zoom::Medium => "Mid",
+                Zoom::Close => "Close",
+            },
+            Rect::new(629., 683., 63., 29.),
+            16,
+            TEAL,
+        );
+        // A click on the revival panel must not fire into the landing on the next frame.
+        if click {
+            attacking = inside && !down && !paused;
+        }
+        attacking &= is_mouse_button_down(MouseButton::Left) && !down && !paused;
+        if inside && !down {
+            target = g.viewport() + g.zoom.pixel(m);
             if !paused
                 && (is_mouse_button_pressed(MouseButton::Middle)
                     || is_key_pressed(KeyCode::E)
@@ -396,7 +427,12 @@ pub async fn expedition(seed: u32) {
         {
             g.hover = !g.hover
         }
-        if button(Rect::new(939., 662., 94., 39.), "Home", false, m) {
+        if button(
+            Rect::new(939., 662., 94., 39.),
+            if down { "Revive" } else { "Home" },
+            false,
+            m,
+        ) {
             g.home();
             kick = None;
             queued = None
@@ -412,6 +448,11 @@ pub async fn expedition(seed: u32) {
             kick = None;
             queued = None
         }
+        if down {
+            paused = false;
+            queued = None;
+            kick = None;
+        }
         let key = is_key_down;
         for _ in 0..clock.due(get_frame_time() as f64, paused, false) {
             g.advance(Input {
@@ -424,30 +465,46 @@ pub async fn expedition(seed: u32) {
                     (inside
                         && (is_mouse_button_down(MouseButton::Middle)
                             || key(KeyCode::E)
-                            || kick_mode && is_mouse_button_down(MouseButton::Left)))
-                    .then_some(target)
-                }),
-                aim: queued.take().or_else(|| {
-                    (!kick_mode && inside && is_mouse_button_down(MouseButton::Left))
+                            || kick_mode && attacking))
                         .then_some(target)
                 }),
+                aim: queued
+                    .take()
+                    .or_else(|| (!kick_mode && inside && attacking).then_some(target)),
             })
         }
         mine_frame(&g, &mut canvas, &bg, target);
-        canvas.draw(&texture, V::ZERO, v(1152., 648.));
+        canvas.draw(&texture, V::ZERO, display);
+        if g.health == 0 {
+            panel(Rect::new(377., 250., 398., 150.), PANEL);
+            fit("Miner down", Rect::new(377., 267., 398., 42.), 32, LIGHT);
+            if button(
+                Rect::new(459., 331., 234., 43.),
+                "Return to landing",
+                true,
+                m,
+            ) {
+                g.home()
+            }
+        }
         text("THE SUMP", 16., 658., 23, 0xffcd7e);
+        panel(Rect::new(146., 667., 106., 9.), 0x452533);
+        panel(
+            Rect::new(146., 667., 1.06 * g.health as f32, 9.),
+            if g.health > 30 { 0xe74b5e } else { 0xff9b3c },
+        );
         let pos = g.pos - START;
         text(
             &format!(
-                "X {:.0}    Y {:.0}     {} fps     {} bodies",
+                "{} HP    X {:.0}   Y {:.0}    {} fps",
+                g.health,
                 pos.x,
                 pos.y,
-                get_fps(),
-                g.world.rigid.parts.len()
+                get_fps()
             ),
-            151.,
+            262.,
             661.,
-            18,
+            16,
             DIM,
         );
         text(
@@ -456,18 +513,18 @@ pub async fn expedition(seed: u32) {
             } else if g.blocked || g.world.overflow {
                 "Simulation capacity reached"
             } else if kick_mode {
-                "Left click   Kick nearby object     ?     Click Kick again to switch back to Blast"
+                "Left  Kick nearby object or enemy     Click Kick to switch back to Blast"
             } else {
-                "A/D  Walk     W/S  Rise / descend     Right  Fly     Left  Blast     Middle or E  Kick"
+                "A/D  Walk     W/S  Rise / descend     Right  Fly     Left  Blast     Wheel  Zoom"
             },
             16.,
             686.,
             17,
             LIGHT,
         );
-        show_mouse(!inside);
-        if inside {
-            let (name, c) = canvas.inspect(cell(m / 6.));
+        show_mouse(!inside || down);
+        if inside && !down {
+            let (name, c) = canvas.inspect(cell(g.zoom.pixel(m)));
             panel(Rect::new(532., 663., 14., 14.), c);
             draw_rectangle_lines(532., 663., 14., 14., 1., color(DIM));
             text(name, 556., 660., 18, 0xffda99);

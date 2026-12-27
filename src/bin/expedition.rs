@@ -2,6 +2,10 @@ use strata::{app, checks};
 fn main() {
     app::init();
     let seed = app::number("--seed", 37) as u32;
+    if app::arg("--bench") {
+        checks::benchmark(seed);
+        return;
+    }
     if app::arg("--check") {
         checks::expedition();
         return;

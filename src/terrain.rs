@@ -329,6 +329,22 @@ pub fn generate(seed: u32, (cx, cy): Cell) -> Page {
     if x0 < 250 && x0 + CW > 55 && y0 < 168 && y0 + CH > 5 {
         stamp(154, 80, 6)
     }
+    // A traversable first hunting ground beyond the reservoir.
+    for i in 0..CW {
+        let x = x0 + i;
+        if !(235..355).contains(&x) {
+            continue;
+        }
+        let roof = 47 + (9. * (x as f32 * 0.12).sin() + 4. * (x as f32 * 0.27).cos()) as i32;
+        for j in 0..CH {
+            let y = y0 + j;
+            if (roof..104).contains(&y) {
+                let k = (i + j * CW) as usize;
+                cells[k] = if y >= 96 { ROCK } else { AIR };
+                fill[k] = None
+            }
+        }
+    }
     let mut rng = random(seed, cx, cy);
     let mut p = vec![];
     for (k, m) in fill.into_iter().enumerate() {

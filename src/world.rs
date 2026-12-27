@@ -18,6 +18,8 @@ pub struct World {
     pub rigid: Rigid,
     pub params: [f32; 6],
     pub boxes: Vec<Box2>,
+    pub actors: Vec<Box2>,
+    pub shockwaves: Vec<(V, f32)>,
     fixed: usize,
     pub mine: bool,
     pub tick: usize,
@@ -36,6 +38,8 @@ impl World {
             rigid: Rigid::new(size, mine),
             params: [96., 850., 10., 0.85, 0., 0.],
             boxes: vec![],
+            actors: vec![],
+            shockwaves: vec![],
             fixed: 0,
             mine,
             tick: 0,
@@ -81,9 +85,16 @@ impl World {
         }
     }
     pub fn rebuild(&mut self) {
-        self.boxes = mesh(self.cells.clone(), self.size, V::ZERO);
+        self.rebuild_shifted((0, 0));
+    }
+    pub(crate) fn rebuild_shifted(&mut self, delta: Cell) {
+        if self.mine && self.size == mine::SIZE {
+            self.rigid.mine_terrain(&self.cells, delta, &mut self.boxes);
+        } else {
+            self.boxes = mesh(self.cells.clone(), self.size, V::ZERO);
+            self.rigid.terrain(&self.boxes);
+        }
         self.fixed = self.boxes.len();
-        self.rigid.terrain(&self.boxes);
     }
     pub fn wall(&mut self, a: Cell, b: Cell, r: i32) {
         let (x, y) = a;
@@ -288,6 +299,9 @@ impl World {
         };
         if tool == Blast {
             self.blasts.push((p, r, self.tick));
+            if self.mine {
+                self.shockwaves.push((p, r));
+            }
             for q in &mut self.p {
                 let d = q.p - p;
                 q.vel += d.normalize_or_zero() * (115. - d.length() * 38. / r).max(0.);
@@ -415,7 +429,7 @@ impl World {
             if q.kind.hot() {
                 hot.insert(c);
             }
-            if q.kind == Water {
+            if matches!(q.kind, Water | Blood) {
                 wet.insert(c);
             }
             if q.kind == Burning {
@@ -442,11 +456,11 @@ impl World {
                 for j in y * 4 - 1..=y * 4 + 4 {
                     let p = center((i, j));
                     if timber(self.at((i, j)))
-                        || self.rigid.parts.iter().any(|(&h, b)| {
-                            !b.stone
-                                && b.cells
-                                    .contains(&cell(self.rigid.pose(h).local(p) + b.origin))
-                        })
+                        || self
+                            .rigid
+                            .parts
+                            .iter()
+                            .any(|(&h, b)| !b.stone && self.rigid.contains(h, b, p))
                     {
                         points.push(p)
                     }
@@ -550,6 +564,7 @@ impl World {
         for h in unsupported {
             self.rigid.sever(h)
         }
+        self.boxes.extend_from_slice(&self.actors);
         self.rigid.boxes(&mut self.boxes);
         let impulses = self.solver.advance(&mut self.p, &self.boxes, self.params);
         let mut detonations = vec![];
@@ -565,7 +580,12 @@ impl World {
         for p in detonations {
             self.cut(p, 16., Blast)
         }
-        if self.tick.is_multiple_of(4) && self.p.iter().any(|q| q.kind as u8 >= Kind::Ore as u8) {
+        if self.tick.is_multiple_of(4)
+            && self
+                .p
+                .iter()
+                .any(|q| (Kind::Ore as u8..=Kind::Etch as u8).contains(&(q.kind as u8)))
+        {
             self.react()
         }
         self.p.retain(|q| q.kind != Kind::Smoke || q.life > 0.);

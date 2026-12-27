@@ -11,12 +11,50 @@ use std::{
     fs, io,
     path::PathBuf,
 };
-pub const SIZE: Cell = (CW * 6, CH * 7);
-pub const HOME: Cell = (-1, -2);
+pub const GRID: Cell = (9, 9);
+pub const SIZE: Cell = (CW * GRID.0, CH * GRID.1);
 pub const START: V = V::new(144., 96.);
-pub const VIEW: Cell = (192, 108);
-fn keys((x, y): Cell) -> impl Iterator<Item = Cell> {
-    (x..x + 6).flat_map(move |i| (y..y + 7).map(move |j| (i, j)))
+pub const HOME: Cell = (
+    START.x as i32 / CW - GRID.0 / 2,
+    START.y as i32 / CH - GRID.1 / 2,
+);
+pub const DISPLAY: Cell = (1152, 648);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Zoom {
+    #[default]
+    Wide,
+    Medium,
+    Close,
+}
+impl Zoom {
+    pub fn step(self, change: f32) -> Self {
+        use Zoom::*;
+        match self {
+            Wide if change > 0. => Medium,
+            Medium if change > 0. => Close,
+            Close if change < 0. => Medium,
+            Medium if change < 0. => Wide,
+            _ => self,
+        }
+    }
+    pub const fn scale(self) -> i32 {
+        match self {
+            Self::Wide => 3,
+            Self::Medium => 4,
+            Self::Close => 6,
+        }
+    }
+    pub const fn size(self) -> Cell {
+        (DISPLAY.0 / self.scale(), DISPLAY.1 / self.scale())
+    }
+    pub fn pixel(self, mouse: V) -> V {
+        mouse / self.scale() as f32
+    }
+}
+pub const VIEW: Cell = Zoom::Wide.size();
+pub(crate) fn keys((x, y): Cell) -> impl Iterator<Item = Cell> {
+    (x..x + GRID.0).flat_map(move |i| (y..y + GRID.1).map(move |j| (i, j)))
 }
 fn origin((x, y): Cell) -> V {
     xy((x * CW, y * CH))
@@ -73,10 +111,15 @@ pub struct Input {
 }
 pub struct Mine {
     pub world: World,
+    pub wildlife: monsters::Wildlife,
+    pub health: i32,
+    pub grace: u16,
+    pub hurt_flash: u8,
     pub seed: u32,
     pub pos: V,
     pub vel: V,
     pub camera: V,
+    pub zoom: Zoom,
     pub origin: V,
     pub grounded: bool,
     pub hover: bool,
@@ -86,17 +129,23 @@ pub struct Mine {
     cooldown: u32,
     pub boot: Option<(V, usize, bool)>,
     active: HashSet<Cell>,
+    pending: Vec<(Cell, Page)>,
     saved: tempfile::TempDir,
     frozen: HashMap<Cell, Vec<(Piece, Pose)>>,
 }
 impl Mine {
     pub fn new(seed: u32) -> Self {
         let mut mine = Self {
+            wildlife: Default::default(),
+            health: 100,
+            grace: 0,
+            hurt_flash: 0,
             world: World::new(SIZE, true, seed as u64),
             seed,
             pos: START,
             vel: V::ZERO,
             camera: START - v(0., 16.),
+            zoom: Zoom::default(),
             origin: V::ZERO,
             grounded: false,
             hover: false,
@@ -106,6 +155,7 @@ impl Mine {
             cooldown: 0,
             boot: None,
             active: HashSet::new(),
+            pending: Vec::new(),
             saved: tempfile::tempdir().expect("create temporary mine"),
             frozen: HashMap::new(),
         };
@@ -114,33 +164,58 @@ impl Mine {
     }
     pub fn home(&mut self) {
         if self.shift(HOME) {
+            self.health = 100;
+            self.grace = 120;
+            self.hurt_flash = 0;
             self.pos = START;
             self.camera = self.pos - v(0., 13.);
             self.vel = V::ZERO
         }
     }
     pub fn viewport(&self) -> V {
-        self.camera.round() - xy(VIEW) * 0.5
+        self.camera.round() - xy(self.zoom.size()) * 0.5
     }
     pub fn shift(&mut self, anchor: Cell) -> bool {
         let next = origin(anchor);
+        // A flight step evicts a strip of chunks at once. Spread their writes
+        // over stationary ticks. Before another shift, finish the strip so a
+        // quick reversal always reads the latest state, even after an IO error.
         if !self.active.is_empty() && self.origin == next {
+            if let Some((k, page)) = self.pending.last() {
+                if let Err(err) = page.store(file(&self.saved, *k)) {
+                    eprintln!("Writing mine: {err}");
+                    return false;
+                }
+                self.pending.pop();
+            }
             return true;
         }
         let new: HashSet<_> = keys(anchor).collect();
         let seed = self.seed;
         let dir = &self.saved;
+        if !self.pending.is_empty() {
+            if let Err(err) = self
+                .pending
+                .par_iter()
+                .try_for_each(|(k, page)| page.store(file(dir, *k)))
+            {
+                eprintln!("Writing mine: {err}");
+                return false;
+            }
+            self.pending.clear();
+        }
         let incoming: Vec<_> = keys(anchor).filter(|k| !self.active.contains(k)).collect();
         let incoming: io::Result<Vec<_>> = incoming
             .into_par_iter()
             .map(|k| {
                 let path = file(dir, k);
-                let page = if path.exists() {
+                let saved = path.exists();
+                let page = if saved {
                     Page::load(path)?
                 } else {
                     generate(seed, k)
                 };
-                Ok((k, page))
+                Ok((k, page, saved))
             })
             .collect();
         let incoming = match incoming {
@@ -156,6 +231,15 @@ impl Mine {
         let width = SIZE.0 as usize;
         for &k in &self.active {
             let (sx, sy) = cell(origin(k) - self.origin);
+            if new.contains(&k) {
+                let (x, y) = cell(origin(k) - next);
+                for j in 0..CH as usize {
+                    let src = (sy as usize + j) * width + sx as usize;
+                    let dst = (y as usize + j) * width + x as usize;
+                    cells[dst..dst + CW as usize].copy_from_slice(&w.cells[src..src + CW as usize]);
+                }
+                continue;
+            }
             let mut page = Page {
                 cells: vec![0; AREA],
                 p: vec![],
@@ -165,11 +249,7 @@ impl Mine {
                 page.cells[j * CW as usize..(j + 1) * CW as usize]
                     .copy_from_slice(&w.cells[i..i + CW as usize]);
             }
-            if new.contains(&k) {
-                place(&mut cells, &page, origin(k) - next)
-            } else {
-                outgoing.insert(k, page);
-            }
+            outgoing.insert(k, page);
         }
         let mut particles = Vec::with_capacity(w.p.len());
         let mut fresh = vec![];
@@ -185,26 +265,21 @@ impl Mine {
                 particles.push(q)
             }
         }
-        for (k, page) in incoming {
+        for (k, page, saved) in incoming {
             let d = origin(k) - next;
             place(&mut cells, &page, d);
             particles.extend(page.p.iter().copied().map(|mut q| {
                 q.p += d;
                 q
             }));
-            if !file(dir, k).exists() {
+            if !saved {
                 fresh.push((k, page))
             }
         }
         if particles.len() > LIMIT {
             return false;
         }
-        for (k, page) in outgoing {
-            if let Err(err) = page.store(file(dir, k)) {
-                eprintln!("Writing mine: {err}");
-                return false;
-            }
-        }
+        self.pending.extend(outgoing);
         for q in &mut particles {
             q.p = q.p.clamp(V::ZERO, xy(SIZE) - V::splat(0.0001))
         }
@@ -245,23 +320,26 @@ impl Mine {
                 point_in(p, xy(SIZE)).then_some((cell(p / 4.), t))
             })
             .collect();
+        self.wildlife.shift(self.origin, next, xy(SIZE), &new);
         for (k, page) in fresh {
+            self.wildlife.populate(seed, k, &page, origin(k) - next);
             props::populate(seed, k, &page, origin(k) - next, w);
         }
         w.p = particles;
         w.cells = cells;
         self.origin = next;
         self.active = new;
-        w.rebuild();
+        w.rebuild_shifted(cell(delta));
         true
     }
     fn center(&mut self) {
-        let d = self.pos - self.origin - xy(SIZE) * 0.5;
+        // Stream around the actual view, including camera lag and the look-up offset.
+        let d = self.camera - self.origin - xy(SIZE) * 0.5;
         let mut anchor = key(self.origin);
-        if d.x.abs() > 50. {
+        if d.x.abs() > CW as f32 * 0.5 + 10. {
             anchor.0 += (d.x / CW as f32).round() as i32
         }
-        if d.y.abs() > 40. {
+        if d.y.abs() > CH as f32 * 0.5 + 10. {
             anchor.1 += (d.y / CH as f32).round() as i32
         }
         self.blocked = !self.shift(anchor)
@@ -323,6 +401,7 @@ impl Mine {
         if self.grounded {
             self.walk += self.vel.x.abs() / 60.
         }
+        // Even when a load fails, keep the widest zoom inside the loaded terrain.
         let half = xy(VIEW) * 0.5;
         self.camera = self
             .camera
@@ -344,12 +423,22 @@ impl Mine {
                 if self.world.at(cell(contact)) != AIR {
                     break;
                 }
-                if let Some((&h, _)) = self.world.rigid.parts.iter().find(|(h, b)| {
-                    b.cells
-                        .contains(&cell(self.world.rigid.pose(**h).local(contact) + b.origin))
-                }) {
+                if let Some((&h, _)) = self
+                    .world
+                    .rigid
+                    .parts
+                    .iter()
+                    .find(|(h, b)| self.world.rigid.contains(**h, b, contact))
+                {
                     hit = Some((h, contact));
                     break;
+                }
+                if self
+                    .wildlife
+                    .kick(contact, (aim - V::Y * 0.48).normalize_or_zero())
+                {
+                    self.boot = Some((aim, self.world.tick, true));
+                    return true;
                 }
             }
             if hit.is_some() {
@@ -372,7 +461,10 @@ impl Mine {
         let mut hit = p;
         for i in 1..=n {
             hit = p + d * (i as f32 / n as f32);
-            if self.world.at(cell(hit)) != AIR || self.world.rigid.occupied(hit) {
+            if self.world.at(cell(hit)) != AIR
+                || self.world.rigid.occupied(hit)
+                || self.wildlife.mobs.iter().any(|m| m.contains(hit))
+            {
                 break;
             }
         }
@@ -380,6 +472,11 @@ impl Mine {
         self.cooldown = 13
     }
     pub fn advance(&mut self, input: Input) {
+        if self.health == 0 {
+            return;
+        }
+        self.grace = self.grace.saturating_sub(1);
+        self.hurt_flash = self.hurt_flash.saturating_sub(1);
         self.movement(input);
         self.cooldown = self.cooldown.saturating_sub(1);
         if self
@@ -397,8 +494,17 @@ impl Mine {
                 self.shoot(t)
             }
         }
-        self.world
-            .advance(Some((self.pos - self.origin - v(0., 5.), self.vel)))
+        let player = self.pos - self.origin - v(0., 5.);
+        self.wildlife.colliders(&mut self.world);
+        self.world.advance(Some((player, self.vel)));
+        if let Some((damage, push)) = self.wildlife.tick(&mut self.world, player) {
+            if self.grace == 0 {
+                self.health = (self.health - damage).max(0);
+                self.grace = 36;
+                self.hurt_flash = 12;
+                self.vel += push;
+            }
+        }
     }
 }
 fn place(cells: &mut [u8], page: &Page, offset: V) {

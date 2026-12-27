@@ -1,6 +1,6 @@
 use crate::{
     fluid::{Kind::*, COLORS, NAMES},
-    mine::{Mine, VIEW},
+    mine::Mine,
     world::World,
     *,
 };
@@ -27,12 +27,16 @@ fn blend(a: u32, b: u32, t: f32) -> u32 {
     }
     u32::from_be_bytes(a)
 }
+// Keep particle kinds in their own range, separate from prop and actor IDs.
+const PARTICLE_ID: u8 = 64;
 pub struct Canvas {
     w: i32,
     h: i32,
     pub rgb: Vec<u32>,
     ids: Vec<u8>,
     wet: Vec<bool>,
+    rock: Vec<(Cell, u32)>,
+    vignette: Vec<u32>,
 }
 impl Canvas {
     pub fn new((w, h): Cell) -> Self {
@@ -43,6 +47,8 @@ impl Canvas {
             rgb: vec![0; n],
             ids: vec![0; n],
             wet: vec![false; n],
+            rock: Vec::new(),
+            vignette: Vec::new(),
         }
     }
     pub fn inspect(&self, (x, y): Cell) -> (&'static str, u32) {
@@ -61,10 +67,13 @@ impl Canvas {
             29 => "Impact keg",
             30 => "Armed keg",
             31 => "Counterweight",
-            32 => "Chain ? 1 hit left",
-            33 => "Chain ? 2 hits left",
-            34 => "Chain ? 3 hits left",
-            id => NAMES[(id - 9) as usize],
+            32 => "Chain - 1 hit left",
+            33 => "Chain - 2 hits left",
+            34 => "Chain - 3 hits left",
+            35..=39 => monsters::NAMES[(self.ids[i] - 35) as usize],
+            40 => "Cinder bolt",
+            41 => "Etchant glob",
+            id => NAMES[(id - PARTICLE_ID) as usize],
         };
         (name, self.rgb[i])
     }
@@ -169,17 +178,30 @@ impl Canvas {
         let width = self.w as usize;
         self.ids.fill(0);
         self.wet.fill(false);
-        for y in 0..self.h {
-            for x in 0..self.w {
-                let k = (x + self.w * y) as usize;
-                self.rgb[k] = if let Some(bg) = bg {
-                    let a = (x + (x0 as f32 * 0.47).floor() as i32).rem_euclid(bg.w);
-                    let b = (y + (y0 as f32 * 0.47).floor() as i32).rem_euclid(bg.h);
-                    bg.rgb[(a + bg.w * b) as usize]
-                } else if x % 10 == 0 && y % 10 == 0 {
-                    0x2d4055
-                } else {
-                    0x131c2a
+        if let Some(bg) = bg {
+            let a = ((x0 as f32 * 0.47).floor() as i32).rem_euclid(bg.w) as usize;
+            let b = (y0 as f32 * 0.47).floor() as i32;
+            for (y, row) in self.rgb.chunks_mut(width).enumerate() {
+                let start = (b + y as i32).rem_euclid(bg.h) as usize * bg.w as usize;
+                let source = &bg.rgb[start..start + bg.w as usize];
+                let mut col = a;
+                let mut dest = row;
+                while !dest.is_empty() {
+                    let len = dest.len().min(source.len() - col);
+                    dest[..len].copy_from_slice(&source[col..col + len]);
+                    dest = &mut dest[len..];
+                    col = 0;
+                }
+            }
+        } else {
+            for y in 0..self.h {
+                for x in 0..self.w {
+                    let k = (x + self.w * y) as usize;
+                    self.rgb[k] = if x % 10 == 0 && y % 10 == 0 {
+                        0x2d4055
+                    } else {
+                        0x131c2a
+                    }
                 }
             }
         }
@@ -198,7 +220,7 @@ impl Canvas {
                     || (self.wet[k - width] && self.wet[k + width]))
             {
                 self.rgb[k] = if w.mine { 0x13739e } else { 0x2781cf };
-                self.ids[k] = 9
+                self.ids[k] = PARTICLE_ID + Water as u8
             }
         }
         for pass in 0..3 {
@@ -207,7 +229,7 @@ impl Canvas {
                 if pass
                     != match m {
                         Gas | Steam | Smoke => 0,
-                        Sand => 2,
+                        Sand | Meat => 2,
                         _ => 1,
                     }
                 {
@@ -217,9 +239,15 @@ impl Canvas {
                 let Some(k) = self.index(cell(p)) else {
                     continue;
                 };
-                let mut c = match q.tag {
-                    1 => 0xc07a43,
-                    2 => 0x84767a,
+                let mut c = match (m, q.tag) {
+                    (Sand, 1) => 0xc07a43,
+                    (Sand, 2) => 0x84767a,
+                    (Blood, species) => monsters::TISSUE_COLORS[species as usize].0,
+                    (Meat, species) => blend(
+                        monsters::TISSUE_COLORS[species as usize].1,
+                        0x452020,
+                        (q.exposure / 1.4).min(1.),
+                    ),
                     _ => COLORS[m as usize],
                 };
                 if m == Water && w.mine {
@@ -258,15 +286,22 @@ impl Canvas {
                     c = blend(c, 0x284567, 0.2)
                 }
                 self.rgb[k] = c;
-                self.ids[k] = match q.tag {
-                    1 => 6,
-                    2 => 7,
-                    _ => 9 + m as u8,
+                self.ids[k] = match (m, q.tag) {
+                    (Sand, 1) => 6,
+                    (Sand, 2) => 7,
+                    _ => PARTICLE_ID + m as u8,
                 }
             }
         }
         let mut lamps = vec![];
+        // Cache only interior stone. Exposed edges, lights, damage and
+        // temperature still update every frame. World keys survive scrolling.
+        if w.mine && self.rock.is_empty() {
+            self.rock.resize(self.rgb.len(), ((i32::MIN, i32::MIN), 0));
+        }
+        let first = x0.rem_euclid(self.w);
         for j in 0..self.h {
+            let line = (y0 + j).rem_euclid(self.h) * self.w;
             for i in 0..self.w {
                 let (x, y) = (i + ox, j + oy);
                 let m = w.at((x, y));
@@ -278,6 +313,21 @@ impl Canvas {
                 let side = w.at((x - 1, y)) == AIR || w.at((x + 1, y)) == AIR;
                 let wx = x0 + i;
                 let wy = y0 + j;
+                if w.mine && m == ROCK && !above && !below && !side {
+                    let col = first + i;
+                    let k = line + if col >= self.w { col - self.w } else { col };
+                    let entry = &mut self.rock[k as usize];
+                    if entry.0 != (wx, wy) {
+                        *entry = (
+                            (wx, wy),
+                            surface(ROCK, (wx, wy), false, false, false, false, true),
+                        );
+                    }
+                    let index = (j * self.w + i) as usize;
+                    self.rgb[index] = entry.1;
+                    self.ids[index] = ROCK;
+                    continue;
+                }
                 let mut c = surface(
                     m,
                     (wx, wy),
@@ -371,6 +421,210 @@ impl Canvas {
             }
         }
     }
+    fn wildlife(&mut self, g: &Mine) {
+        use crate::monsters::Species::*;
+        let offset = g.viewport() - g.origin;
+        for m in &g.wildlife.mobs {
+            let pos = m.pos - offset;
+            if !point_in(pos + V::splat(20.), xy((self.w, self.h)) + V::splat(40.)) {
+                continue;
+            }
+            let (x, y) = cell(pos);
+            let id = 35 + m.kind as u8;
+            let (base, bright, shadow, eye) = match m.kind {
+                Tick => (0xb04151, 0xff7961, 0x63203a, 0xffed92),
+                Ox => (0x855752, 0xcc8968, 0x453043, 0xff492b),
+                Wing => (0x974fb5, 0xf995d8, 0x522766, 0x98ffdf),
+                Eye => (0xcd432c, 0xff992b, 0x76253e, 0xfff097),
+                Spitter => (0x489749, 0xb1d72f, 0x1e5550, 0xf6fa8c),
+            };
+            let glow = if m.windup > 0 {
+                1.
+            } else if m.kind == Eye {
+                0.45
+            } else {
+                0.12
+            };
+            self.glow(pos, 13, bright, glow);
+            let pulse = m.windup > 0 && m.windup % 8 < 4;
+            let bob = (m.phase * 1.4).sin().round() as i32;
+            let step = (m.phase * 3.).sin().round() as i32;
+            let flap = ((m.phase * 3.5).sin() * 3.).round() as i32;
+            let ink = 0x140f21;
+            let d = m.facing as i32;
+            let mut dot = |a: i32, b: i32, col| {
+                self.put(
+                    (x + d * a, y + b),
+                    if m.flash > 3 {
+                        0xfffbe7
+                    } else if pulse && col == eye {
+                        0xffffff
+                    } else {
+                        col
+                    },
+                    id,
+                )
+            };
+            let sprite: &[&str] = match m.kind {
+                Tick => &[".####.", "#bbhh#", "#sbbEe", "#ss#h#"],
+                Ox => &[
+                    "...#####.........",
+                    "..#hhhhh##..#..#.",
+                    ".#bhhbbbb###h##h#",
+                    "#hbbsbbbhbbbhbbh#",
+                    "#bbssbbbbbbsbssb#",
+                    "#bsssbbsbbb#EE#b#",
+                    "#sssssbssbbsssb##",
+                    ".#sssss##ssbbbhh#",
+                    "..##ss#..#ss###.#",
+                    "....##....##.....",
+                ],
+                Wing => &[
+                    "..###...", "..#hb##.", ".#bhbbh#", "#ssb#EE#", ".#ssbb#.", "..###h..",
+                ],
+                Eye => &[
+                    "..#...#...",
+                    "..b###b...",
+                    ".#bhhhh#..",
+                    "#bhs##sh#.",
+                    "#bs#EEE#b#",
+                    "#bs#E#E#b#",
+                    "#bs#EEE#b#",
+                    ".#bs##sb#.",
+                    "..#bbbb#..",
+                    "...####...",
+                ],
+                Spitter => &[
+                    "..######...",
+                    ".#hbhhbh#..",
+                    "#hbbbbbbh#.",
+                    "#bsshhssb##",
+                    ".#s#EE#sbEh",
+                    "..#ssssbb##",
+                    "..#sbsbs#..",
+                    ".##s###s##.",
+                ],
+            };
+            let crouch = if m.windup > 0 && matches!(m.kind, Tick | Ox) {
+                1
+            } else {
+                0
+            };
+            match m.kind {
+                Wing => {
+                    for side in [-1, 1] {
+                        for i in 2..=8 {
+                            let z = if m.dash > 0 { 2 } else { (flap * i) / 6 - 2 };
+                            dot(side * i, z - 1, bright);
+                            dot(side * i, z, base);
+                            if i % 3 != 0 {
+                                dot(side * i, z + 1, shadow)
+                            }
+                        }
+                    }
+                }
+                Eye => {
+                    for i in [-3, 0, 3] {
+                        for j in 0..4 {
+                            dot(
+                                i + ((m.phase * 2. + j as f32 * 0.9).sin() * 1.5) as i32,
+                                4 + j,
+                                if j == 3 { bright } else { shadow },
+                            )
+                        }
+                    }
+                }
+                Ox => {
+                    for i in [-6, -3, 2, 5] {
+                        let k = if m.vel.x.abs() > 3. {
+                            if i % 2 == 0 {
+                                step
+                            } else {
+                                -step
+                            }
+                        } else {
+                            0
+                        };
+                        for j in 2..5 {
+                            dot(i + k, j, base);
+                            dot(i + k - 1, j, shadow)
+                        }
+                        dot(i + k, 5, ink);
+                        dot(i + k + 1, 5, ink)
+                    }
+                }
+                Tick => {
+                    for i in [-1, 1] {
+                        dot(i * 3, 0, shadow);
+                        dot(i * 4, 1 - step.max(0), bright);
+                        dot(i * 2, 1, ink)
+                    }
+                }
+                Spitter => {
+                    for i in [-3, 0, 3] {
+                        dot(i, -4 + bob, bright);
+                        dot(i + 1, -5 + bob, eye)
+                    }
+                }
+            }
+            for (j, row) in sprite.iter().enumerate() {
+                for (i, b) in row.bytes().enumerate() {
+                    let color = match b {
+                        b'#' => ink,
+                        b'b' => base,
+                        b'h' => bright,
+                        b's' => shadow,
+                        b'E' | b'e' => eye,
+                        _ => continue,
+                    };
+                    dot(
+                        i as i32 - row.len() as i32 / 2,
+                        j as i32 - m.kind.half().y as i32 + crouch,
+                        color,
+                    );
+                }
+            }
+            if m.windup > 0 {
+                let a = pos + m.aim * (m.kind.half().x + 1.);
+                if matches!(m.kind, Eye | Spitter) {
+                    self.glow(a, 7, eye, 0.9);
+                    for i in 0..4 {
+                        let p = a + V::from_angle(i as f32 * 1.57 + m.phase * 2.)
+                            * (1. + m.windup as f32 * 0.12);
+                        self.put(cell(p), eye, id)
+                    }
+                } else {
+                    self.line(a, a + m.aim * 4., 0xff5241, id);
+                    self.put(cell(a + m.aim * 6.), 0xffeba4, id);
+                }
+            }
+            if m.hp < m.kind.health() {
+                let width = 2 * m.kind.half().x as i32;
+                let top = y - m.kind.half().y as i32 - 4;
+                for i in 0..width {
+                    if let Some(k) = self.index((x - width / 2 + i, top)) {
+                        self.rgb[k] = if i * m.kind.health() < width * m.hp {
+                            0xff6352
+                        } else {
+                            0x310e24
+                        }
+                    }
+                }
+            }
+        }
+        for s in &g.wildlife.shots {
+            let p = s.pos - offset;
+            let (col, id) = if s.acid {
+                (0x9afa37, 41)
+            } else {
+                (0xff6627, 40)
+            };
+            self.line(p - s.vel.normalize_or_zero() * 4., p, col, id);
+            self.glow(p, 8, col, 0.85);
+            self.put(cell(p), 0xfffee2, id);
+        }
+    }
+
     pub fn diver(&mut self, g: &Mine, aim: V) {
         let pos = g.pos - g.viewport();
         let (x, y) = cell(pos.round());
@@ -399,12 +653,21 @@ impl Canvas {
                 }
             }
         }
-        for y in 0..self.h {
-            for x in 0..self.w {
-                let i = (x + y * self.w) as usize;
-                let amount = 0.40 * ((x as f32 / 96. - 1.).powi(4) + (y as f32 / 54. - 1.).powi(4));
-                self.rgb[i] = blend(self.rgb[i], 0, amount)
+        if self.vignette.is_empty() {
+            for y in 0..self.h {
+                for x in 0..self.w {
+                    let amount = 0.40
+                        * ((2. * x as f32 / self.w as f32 - 1.).powi(4)
+                            + (2. * y as f32 / self.h as f32 - 1.).powi(4));
+                    self.vignette.push(((1. - amount) * 256.).round() as u32);
+                }
             }
+        }
+        for (c, &k) in self.rgb.iter_mut().zip(&self.vignette) {
+            // Shade red and blue together in separate 16-bit lanes.
+            let rb = ((*c & 0xff00ff) * k) >> 8;
+            let green = ((*c & 0xff00) * k) >> 8;
+            *c = (rb & 0xff00ff) | (green & 0xff00);
         }
         let mut rect = |a, b, w, h, c| {
             for u in a..a + w {
@@ -566,12 +829,18 @@ fn surface(
     }
 }
 pub fn mine_frame(g: &Mine, canvas: &mut Canvas, bg: &Canvas, aim: V) {
-    debug_assert_eq!((canvas.w, canvas.h), VIEW);
+    debug_assert_eq!((canvas.w, canvas.h), g.zoom.size());
     canvas.render(
         &g.world,
         cell(g.viewport() - g.origin),
         cell(g.origin),
         Some(bg),
     );
-    canvas.diver(g, aim)
+    canvas.wildlife(g);
+    canvas.diver(g, aim);
+    if g.hurt_flash > 0 {
+        for pixel in &mut canvas.rgb {
+            *pixel = blend(*pixel, 0xe5283c, g.hurt_flash as f32 * 0.018)
+        }
+    }
 }

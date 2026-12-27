@@ -26,12 +26,14 @@ pub enum Kind {
     Elixir,
     Gel,
     Etch,
+    Blood,
+    Meat,
 }
-pub const KINDS: [Kind; 19] = [
+pub const KINDS: [Kind; 21] = [
     Water, Sand, Oil, Fire, Smoke, Steam, Gas, Lava, Snow, Burning, Ore, Gold, Spore, Frost, Float,
-    Spark, Elixir, Gel, Etch,
+    Spark, Elixir, Gel, Etch, Blood, Meat,
 ];
-pub const NAMES: [&str; 19] = [
+pub const NAMES: [&str; KINDS.len()] = [
     "Water",
     "Sand",
     "Oil",
@@ -51,17 +53,19 @@ pub const NAMES: [&str; 19] = [
     "Elixir",
     "Gel",
     "Etchant",
+    "Blood",
+    "Meat",
 ];
-pub const COLORS: [u32; 19] = [
+pub const COLORS: [u32; KINDS.len()] = [
     0x45bafa, 0xf4c05d, 0xbc94ed, 0xff873c, 0x98a4b7, 0xc5effa, 0x96d562, 0xfa4930, 0xe9f5ff,
     0xffbf38, 0xed789a, 0xffea42, 0xa2dc45, 0x97e5ff, 0xc697ff, 0xff624b, 0xff4db4, 0x24ce85,
-    0xd7f345,
+    0xd7f345, 0xc21e39, 0xfa766c,
 ];
 impl Kind {
     pub fn grain(self) -> bool {
         matches!(
             self,
-            Sand | Snow | Ore | Gold | Spore | Frost | Float | Spark
+            Sand | Snow | Ore | Gold | Spore | Frost | Float | Spark | Meat
         )
     }
     fn air(self) -> bool {
@@ -76,6 +80,8 @@ impl Kind {
             Gold => 5.,
             Lava => 2.1,
             Oil | Burning => 0.68,
+            Blood => 1.06,
+            Meat => 1.35,
             _ if self.grain() => 2.5,
             _ => 1.,
         }
@@ -118,7 +124,8 @@ impl Particle {
             Fire if self.life <= 0. || e > 0.12 => (Smoke, 24. + (i % 14) as f32),
             Steam if self.life <= 0. => (Water, 0.),
             Gas if e > 0.14 => (Fire, 1.6 + (i % 9) as f32 * 0.1),
-            Water if e > 0.75 => (Steam, 9. + (i % 7) as f32),
+            Water | Blood if e > 0.75 => (Steam, 9. + (i % 7) as f32),
+            Meat if e > 1.4 => (Smoke, 16. + (i % 9) as f32),
             Snow if e > 0.24 => (Water, 0.),
             Oil if e > 0.3 => (Burning, 3. + (i % 21) as f32 * 0.1),
             Burning if e > 0.55 => (Oil, 0.),
@@ -133,6 +140,9 @@ impl Particle {
             }
             _ => return,
         };
+        if matches!(self.kind, Blood | Meat) {
+            self.tag = 0;
+        }
         self.kind = m;
         self.life = life;
         self.exposure = 0.;
@@ -164,6 +174,7 @@ pub struct Solver {
     stride: usize,
     head: Vec<usize>,
     next: Vec<usize>,
+    liquid: Vec<u8>,
     density: Vec<f32>,
     delta: Vec<(V, f32)>,
     tiles: Vec<Vec<usize>>,
@@ -181,6 +192,7 @@ impl Solver {
             tw,
             head: vec![0; stride * (h / 2 + 2)],
             next: vec![],
+            liquid: vec![0; stride * (h / 2 + 2)],
             density: vec![],
             delta: vec![],
             tiles: vec![vec![]; tw * (h / 5 + 2)],
@@ -188,17 +200,53 @@ impl Solver {
     }
     fn index(&mut self, p: &[Particle]) {
         self.head.fill(usize::MAX);
+        self.liquid.fill(0);
         self.next.resize(p.len(), 0);
         for (i, q) in p.iter().enumerate() {
             let k = (q.p.x as usize / 2 + 1) + (q.p.y as usize / 2 + 1) * self.stride;
             self.next[i] = self.head[k];
             self.head[k] = i;
+            // Grain contacts use friction, not pressure. Mark the nine buckets
+            // in which a grain could interact with this liquid before skipping
+            // its density pass. Recompute for every substep, including splashes.
+            if !q.kind.grain() && !q.kind.air() && self.liquid[k] & 2 == 0 {
+                for row in [k - self.stride, k, k + self.stride] {
+                    self.liquid[row - 1] |= 1;
+                    self.liquid[row] |= 1;
+                    self.liquid[row + 1] |= 1;
+                }
+                self.liquid[k] = 2;
+            }
         }
     }
     pub fn react(&mut self, p: &mut [Particle], cycle: usize) {
+        // Only these combinations have a reaction. A lone pocket of sparkpowder
+        // should not require a neighbor search for every grain in the mine.
+        let mut present = 0u32;
+        for q in p.iter() {
+            present |= 1 << q.kind as u8;
+        }
+        let exists = |k: Kind| present & (1 << k as u8) != 0;
+        let heated = exists(Fire) || exists(Burning) || exists(Lava);
+        let reacts = |kind| match kind {
+            Sand => exists(Elixir),
+            Water => exists(Frost) || exists(Spore) || exists(Gel),
+            Lava => exists(Frost),
+            Frost | Gel | Ore => heated,
+            Spore | Float | Etch => exists(Water),
+            Spark => exists(Water) || heated,
+            _ => false,
+        };
+        if !KINDS.iter().any(|&k| exists(k) && reacts(k)) {
+            return;
+        }
         self.index(p);
-        let mut out = Vec::with_capacity(p.len());
-        for (i, q) in p.iter().enumerate() {
+        let mut out = vec![None; p.len()];
+        parallel(&mut out, |i, result| {
+            let q = p[i];
+            if !reacts(q.kind) {
+                return;
+            }
             let mut bits = 0u32;
             neighbors(q.p, self.stride, &self.head, &self.next, |j| {
                 if i != j && q.p.distance_squared(p[j].p) < 3.61 {
@@ -221,9 +269,10 @@ impl Solver {
                 Spark if has(Water) => Sand,
                 m => m,
             };
-            out.push((m, hot))
-        }
-        for (i, (q, (m, hot))) in p.iter_mut().zip(out).enumerate() {
+            *result = Some((m, hot))
+        });
+        for (i, (q, result)) in p.iter_mut().zip(out).enumerate() {
+            let Some((m, hot)) = result else { continue };
             if q.kind != m {
                 q.tag = if q.kind == Lava { 2 } else { 0 };
                 q.kind = m;
@@ -261,6 +310,10 @@ impl Solver {
             let density = |i: usize, r: &mut f32| {
                 let q = p[i];
                 *r = 0.;
+                let k = q.p.x as usize / 2 + 1 + (q.p.y as usize / 2 + 1) * stride;
+                if q.kind.air() || (wind == 0. && self.liquid[k] == 0) {
+                    return;
+                }
                 neighbors(q.p, stride, head, next, |j| {
                     let d = q.p.distance_squared(p[j].p);
                     if d < 4. && !p[j].kind.air() {
@@ -298,7 +351,8 @@ impl Solver {
                                 Gel => 5.,
                                 Lava => 3.,
                                 Snow => 2.,
-                                Sand => 0.75,
+                                Sand | Blood => 0.75,
+                                Meat => 1.5,
                                 _ => 0.,
                             }
                 };
@@ -310,20 +364,23 @@ impl Solver {
                     if i == j || d2 >= 4. {
                         return;
                     }
+                    if m == Sand && other.kind == Sand && cohesion == 0. && d2 >= 1.08 * 1.08 {
+                        return;
+                    }
                     let r = (d2 + 1e-8).sqrt();
                     let n = d / r;
                     let o = other.kind;
                     if o.hot() {
                         heat = heat.max(if o == Lava { 2.5 } else { 1. })
                     }
-                    wet |= matches!(o, Water | Snow);
+                    wet |= matches!(o, Water | Snow | Blood);
                     fuel |= matches!(o, Oil | Gas);
                     if m.air() {
                         acc += n
                             * (2. - r)
                             * if o.air() {
                                 75.
-                            } else if matches!(o, Sand | Water) {
+                            } else if matches!(o, Sand | Water | Blood | Meat) {
                                 45.
                             } else {
                                 0.
@@ -348,13 +405,20 @@ impl Solver {
                             acc +=
                                 load * n + tan * (friction * load / (tan.length() + 0.01)).min(27.)
                         } else if r < 1.6 {
-                            acc -= n * (cohesion + if m == Snow && o == Snow { 34. } else { 0. })
+                            let attraction = match (m, o) {
+                                (Snow, Snow) => 34.,
+                                (Meat, Meat) => 170.,
+                                _ => 0.,
+                            };
+                            acc -= n * (cohesion + attraction)
                         }
                     } else {
                         let f = pressure * (rho[i] + rho[j] - 4.85).max(0.);
                         let mu = visc
                             + if matches!(m, Lava | Gel) || matches!(o, Lava | Gel) {
                                 18.
+                            } else if m == Blood || o == Blood {
+                                6.
                             } else {
                                 0.
                             };
@@ -373,7 +437,9 @@ impl Solver {
                     } else {
                         -0.25
                     }
-                } else if matches!(m, Oil | Water | Snow | Gas) || (m == Sand && q.tag == 1) {
+                } else if matches!(m, Oil | Water | Snow | Gas | Blood | Meat)
+                    || (m == Sand && q.tag == 1)
+                {
                     if heat > 0. {
                         heat
                     } else {
@@ -385,68 +451,89 @@ impl Solver {
                 *res = (acc * DT, (q.exposure + DT * rate).max(0.))
             };
             parallel(&mut self.delta, forces);
-            for (i, q) in p.iter_mut().enumerate() {
-                let (dv, e) = self.delta[i];
-                q.exposure = e;
-                q.thermal(i);
-                let m = q.kind;
-                let radius = 0.51 + if m.grain() { q.life } else { 0. };
-                q.vel = (q.vel + dv).clamp_length_max(125.);
-                q.p += q.vel * DT;
-                let (x, y) = cell(q.p.clamp(V::ZERO, self.size - V::ONE) / 5.);
-                for row in y..y + 3 {
-                    for col in x..x + 3 {
-                        for &k in &self.tiles[row as usize * self.tw + col as usize] {
-                            let b = boxes[k];
-                            let d = q.p - b.p;
-                            let t = b.axis.perp();
-                            let local = v(d.dot(b.axis), d.dot(t));
-                            let gap = local.abs() - b.half;
-                            if gap.max_element() >= radius {
-                                continue;
-                            }
-                            let n = if gap.y > gap.x {
-                                t * (local.y + 0.00001).signum()
-                            } else {
-                                b.axis * (local.x + 0.00001).signum()
-                            };
-                            q.p += n * (radius - gap.max_element());
-                            let rel = q.vel - b.vel;
-                            let speed = (-rel.dot(n)).max(0.);
-                            let mut change = speed * n;
-                            if m.grain() {
-                                let tan = rel + change;
-                                change -= tan * (friction * speed / (tan.length() + 0.001)).min(1.)
-                            }
-                            q.vel += change;
-                            if let Some(owner) = b.owner {
-                                if speed > 0. {
-                                    impulses.push((
-                                        owner,
-                                        -change
-                                            * if m.grain() {
-                                                m.mass()
-                                            } else if m.air() {
-                                                0.01
-                                            } else {
-                                                1.
-                                            },
-                                        b.p,
-                                    ))
+            // Collision queries only read the boxes. Accumulate impulses per
+            // batch, then apply them in particle order on the physics thread.
+            let integrate = |offset: usize, batch: &mut [Particle], impulses: &mut Impulses| {
+                for (local, q) in batch.iter_mut().enumerate() {
+                    let i = offset + local;
+                    let (dv, e) = self.delta[i];
+                    q.exposure = e;
+                    q.thermal(i);
+                    let m = q.kind;
+                    let radius = 0.51 + if m.grain() { q.life } else { 0. };
+                    q.vel = (q.vel + dv).clamp_length_max(125.);
+                    q.p += q.vel * DT;
+                    let (x, y) = cell(q.p.clamp(V::ZERO, self.size - V::ONE) / 5.);
+                    for row in y..y + 3 {
+                        for col in x..x + 3 {
+                            for &k in &self.tiles[row as usize * self.tw + col as usize] {
+                                let b = boxes[k];
+                                let d = q.p - b.p;
+                                let t = b.axis.perp();
+                                let local = v(d.dot(b.axis), d.dot(t));
+                                let gap = local.abs() - b.half;
+                                if gap.max_element() >= radius {
+                                    continue;
+                                }
+                                let n = if gap.y > gap.x {
+                                    t * (local.y + 0.00001).signum()
+                                } else {
+                                    b.axis * (local.x + 0.00001).signum()
+                                };
+                                q.p += n * (radius - gap.max_element());
+                                let rel = q.vel - b.vel;
+                                let speed = (-rel.dot(n)).max(0.);
+                                let mut change = speed * n;
+                                if m.grain() {
+                                    let tan = rel + change;
+                                    change -=
+                                        tan * (friction * speed / (tan.length() + 0.001)).min(1.)
+                                }
+                                q.vel += change;
+                                if let Some(owner) = b.owner {
+                                    if speed > 0. {
+                                        impulses.push((
+                                            owner,
+                                            -change
+                                                * if m.grain() {
+                                                    m.mass()
+                                                } else if m.air() {
+                                                    0.01
+                                                } else {
+                                                    1.
+                                                },
+                                            b.p,
+                                        ))
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                for a in 0..2 {
-                    if q.p[a] < radius || q.p[a] > self.size[a] - radius {
-                        if self.vent && m == Smoke {
-                            q.life = 0.
+                    for a in 0..2 {
+                        if q.p[a] < radius || q.p[a] > self.size[a] - radius {
+                            if self.vent && m == Smoke {
+                                q.life = 0.
+                            }
+                            q.p[a] = q.p[a].clamp(radius, self.size[a] - radius);
+                            q.vel[a] = 0.;
                         }
-                        q.p[a] = q.p[a].clamp(radius, self.size[a] - radius);
-                        q.vel[a] = 0.;
                     }
                 }
+            };
+            if p.len() < 3000 {
+                integrate(0, p, &mut impulses);
+            } else {
+                const BATCH: usize = 1024;
+                let batches: Vec<_> = p
+                    .par_chunks_mut(BATCH)
+                    .enumerate()
+                    .map(|(i, batch)| {
+                        let mut local = Vec::new();
+                        integrate(i * BATCH, batch, &mut local);
+                        local
+                    })
+                    .collect();
+                impulses.extend(batches.into_iter().flatten());
             }
         }
         impulses

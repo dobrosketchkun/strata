@@ -188,6 +188,11 @@ fn shape(boxes: &[Box2]) -> SharedShape {
             .collect(),
     )
 }
+struct TerrainChunk {
+    cells: Vec<u8>,
+    boxes: Vec<Box2>,
+    collider: Option<ColliderHandle>,
+}
 pub struct Rigid {
     pub parts: HashMap<Handle, Piece>,
     bodies: RigidBodySet,
@@ -202,6 +207,7 @@ pub struct Rigid {
     multi: MultibodyJointSet,
     ccd: CCDSolver,
     terrain: Vec<ColliderHandle>,
+    chunks: HashMap<Cell, TerrainChunk>,
     contacts: HashSet<(ColliderHandle, ColliderHandle)>,
     player: Option<Handle>,
 }
@@ -241,6 +247,7 @@ impl Rigid {
             multi: MultibodyJointSet::new(),
             ccd: CCDSolver::new(),
             terrain: vec![],
+            chunks: HashMap::new(),
             contacts: HashSet::new(),
             player,
         }
@@ -255,6 +262,68 @@ impl Rigid {
                 self.colliders
                     .insert(ColliderBuilder::new(shape(chunk)).friction(0.82)),
             );
+        }
+    }
+    // Each compound shape is built in chunk-local coordinates. A camera shift
+    // translates retained colliders without rebuilding their acceleration trees.
+    pub fn mine_terrain(&mut self, cells: &[u8], delta: Cell, out: &mut Vec<Box2>) {
+        use crate::mine::{GRID, SIZE};
+        use crate::terrain::{AREA, CH, CW};
+        let mut old = std::mem::take(&mut self.chunks);
+        self.chunks.reserve(old.len());
+        out.clear();
+        for cy in 0..GRID.1 {
+            for cx in 0..GRID.0 {
+                let pos = (cx * CW, cy * CH);
+                let prev = (pos.0 - delta.0, pos.1 - delta.1);
+                let rows = cells[(pos.1 * SIZE.0 + pos.0) as usize..]
+                    .chunks(SIZE.0 as usize)
+                    .take(CH as usize)
+                    .map(|row| &row[..CW as usize]);
+                let cached = old.remove(&prev);
+                let tile = match cached {
+                    Some(tile) if rows.clone().eq(tile.cells.chunks(CW as usize)) => {
+                        if pos != prev {
+                            if let Some(h) = tile.collider {
+                                self.colliders[h].set_translation(rv(xy(pos)));
+                            }
+                        }
+                        tile
+                    }
+                    stale => {
+                        if let Some(h) = stale.and_then(|t| t.collider) {
+                            self.colliders
+                                .remove(h, &mut self.islands, &mut self.bodies, true);
+                        }
+                        let mut cells = Vec::with_capacity(AREA);
+                        for row in rows {
+                            cells.extend_from_slice(row);
+                        }
+                        let boxes = mesh(cells.clone(), (CW, CH), V::ZERO);
+                        let collider = (!boxes.is_empty()).then(|| {
+                            self.colliders.insert(
+                                ColliderBuilder::new(shape(&boxes))
+                                    .translation(rv(xy(pos)))
+                                    .friction(0.82),
+                            )
+                        });
+                        TerrainChunk {
+                            cells,
+                            boxes,
+                            collider,
+                        }
+                    }
+                };
+                out.extend(tile.boxes.iter().map(|b| Box2 {
+                    p: b.p + xy(pos),
+                    ..*b
+                }));
+                self.chunks.insert(pos, tile);
+            }
+        }
+        for h in old.into_values().filter_map(|t| t.collider) {
+            self.colliders
+                .remove(h, &mut self.islands, &mut self.bodies, true);
         }
     }
     pub fn player(&mut self, p: V, vel: V) {
@@ -377,9 +446,16 @@ impl Rigid {
         result
     }
     pub fn occupied(&self, p: V) -> bool {
-        self.parts
-            .iter()
-            .any(|(&h, b)| b.cells.contains(&cell(self.pose(h).local(p) + b.origin)))
+        self.parts.iter().any(|(&h, b)| self.contains(h, b, p))
+    }
+    pub fn contains(&self, h: Handle, piece: &Piece, p: V) -> bool {
+        let body = &self.bodies[h];
+        let d = p - gv(*body.translation());
+        if d.length_squared() > (piece.max - piece.min).length_squared() {
+            return false;
+        }
+        let local = gv(body.rotation().inverse_transform_vector(&rv(d))) + piece.origin;
+        piece.cells.contains(&cell(local))
     }
     pub fn boxes(&self, out: &mut Vec<Box2>) {
         for (&h, piece) in &self.parts {

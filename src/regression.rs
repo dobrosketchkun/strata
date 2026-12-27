@@ -164,6 +164,8 @@ fn gas_retention() {
 #[test]
 fn smoke_in_flight() {
     let mut g = Mine::new(37);
+    let original = g.origin;
+    g.wildlife = Default::default();
     g.world.rigid = solids::Rigid::new(SIZE, true);
     g.world.cells.fill(0);
     g.world.p.clear();
@@ -171,7 +173,7 @@ fn smoke_in_flight() {
     g.world.rebuild();
     g.hover = true;
     for i in 0..12 {
-        g.world.add(v(205. + 3. * i as f32, 132.), Smoke)
+        g.world.add(v(125. + 3. * i as f32, 12.) - original, Smoke)
     }
     g.world.add(v(97., 22.), Smoke);
     g.world.add(v(140., 0.6), Smoke);
@@ -191,7 +193,7 @@ fn smoke_in_flight() {
             ..Default::default()
         })
     }
-    assert!(g.origin.y < -120.);
+    assert!(g.origin.y < original.y);
     assert_eq!(
         g.world
             .p
@@ -204,15 +206,17 @@ fn smoke_in_flight() {
 #[test]
 fn streaming_beam() {
     let mut g = Mine::new(37);
+    g.wildlife = Default::default();
     g.world.rigid = solids::Rigid::new(SIZE, true);
     g.world.cells.fill(0);
     g.world.p.clear();
-    g.world.rect(0, 225, 480, 5, ROCK);
-    g.world.rect(245, 130, 15, 13, ROCK);
-    g.world.rect(250, 143, 3, 42, WOOD);
-    g.world.rect(245, 185, 50, 4, WOOD);
+    let (x, y) = cell(g.pos - g.origin);
+    g.world.rect(0, y + 9, SIZE.0, 5, ROCK);
+    g.world.rect(x + 21, y - 86, 15, 13, ROCK);
+    g.world.rect(x + 26, y - 73, 3, 42, WOOD);
+    g.world.rect(x + 21, y - 31, 50, 4, WOOD);
     g.world.rebuild();
-    g.world.cut(v(251., 163.), 10., Blast);
+    g.world.cut(xy((x + 27, y - 53)), 10., Blast);
     let beam = |g: &Mine| {
         *g.world
             .rigid
@@ -250,11 +254,12 @@ fn streaming_beam() {
     let h = beam(&g);
     assert!(g.world.rigid.parts[&h].cells.len() >= 200);
     let s = g.world.rigid.pose(h);
-    assert!((205.0..225.).contains(&s.pos.y));
+    assert!((-11.0..9.).contains(&(s.pos.y - y as f32)));
     let mut c = view::Canvas::new(VIEW);
     view::mine_frame(&g, &mut c, &view::Canvas::background(37), g.pos + V::X);
-    let pixel = s.pos + s.rotate(v(270.5, 187.5) - g.world.rigid.parts[&h].origin) + g.origin
-        - g.viewport();
+    let pixel =
+        s.pos + s.rotate(center((x + 46, y - 29)) - g.world.rigid.parts[&h].origin) + g.origin
+            - g.viewport();
     assert_eq!(c.inspect(cell(pixel)).0, "Timber");
     g.pos = s.pos + g.origin - v(0., 20.);
     g.hover = false;
@@ -262,7 +267,7 @@ fn streaming_beam() {
         g.advance(Input::default())
     }
     assert!(
-        g.grounded && g.pos.y - g.origin.y < 224.,
+        g.grounded && g.pos.y - g.origin.y < y as f32 + 8.,
         "player {:?} grounded {} beam {:?}",
         g.pos - g.origin,
         g.grounded,
@@ -296,6 +301,33 @@ fn soak() {
                 && grains.iter().filter(|q| q.p.y > 120.).count() > grains.len() / 2
         );
         println!("Minute {minute} passed")
+    }
+}
+#[test]
+fn zoom_keeps_focus_and_pixel_inspection() {
+    let mut g = Mine::new(37);
+    let bg = view::Canvas::background(37);
+    let focus = g.camera.round();
+    let origin = g.origin;
+    let target = v(218., 80.);
+    for (wheel, expected) in [
+        (-1., Zoom::Wide),
+        (1., Zoom::Medium),
+        (1., Zoom::Close),
+        (1., Zoom::Close),
+        (-1., Zoom::Medium),
+        (-1., Zoom::Wide),
+    ] {
+        g.zoom = g.zoom.step(wheel);
+        assert_eq!(g.zoom, expected);
+        let mut canvas = view::Canvas::new(g.zoom.size());
+        view::mine_frame(&g, &mut canvas, &bg, target);
+        assert_eq!(g.viewport() + g.zoom.pixel(xy(DISPLAY) * 0.5), focus);
+        let cursor = xy(DISPLAY) * 0.5 + (target + V::splat(0.5) - focus) * g.zoom.scale() as f32;
+        let pixel = g.zoom.pixel(cursor);
+        assert_eq!(cell(g.viewport() + pixel), cell(target));
+        assert_eq!(canvas.inspect(cell(pixel)).0, "Water");
+        assert_eq!(g.origin, origin);
     }
 }
 #[test]
@@ -343,21 +375,60 @@ fn inspection_and_seeded_reload() {
 }
 
 #[test]
+fn terrain_cache_survives_edits_and_immediate_backtracking() {
+    let mut g = Mine::new(37);
+    let mut view = view::Canvas::new(VIEW);
+    let bg = view::Canvas::background(37);
+    let edge = (7, 14);
+    g.world.set(edge, WALL);
+    let seam = v(160., 120.) - g.origin;
+    g.world
+        .rect(seam.x as i32 - 20, seam.y as i32 - 20, 40, 40, ROCK);
+    g.world.rebuild();
+    view::mine_frame(&g, &mut view, &bg, START);
+    g.world.cut(seam, 8., Blast);
+    let original = g.world.cells.clone();
+    for anchor in [(HOME.0 + 1, HOME.1 + 1), HOME] {
+        assert!(g.shift(anchor));
+        // Verify every static particle collider, including the four chunks
+        // cut by the same blast, against the live terrain.
+        let mut solid = vec![false; g.world.cells.len()];
+        for b in &g.world.boxes {
+            let (x, y) = cell(b.p - b.half);
+            let (right, bottom) = cell(b.p + b.half);
+            for row in y..bottom {
+                for col in x..right {
+                    solid[(row * SIZE.0 + col) as usize] = true;
+                }
+            }
+        }
+        assert!(solid
+            .iter()
+            .zip(&g.world.cells)
+            .all(|(s, m)| *s == (*m != AIR)));
+        g.camera += v(-12., 8.);
+        let mut fresh = view::Canvas::new(VIEW);
+        view::mine_frame(&g, &mut view, &bg, START);
+        view::mine_frame(&g, &mut fresh, &bg, START);
+        assert!(fresh.rgb == view.rgb);
+    }
+    assert_eq!(g.world.at(edge), WALL);
+    assert!(original == g.world.cells);
+}
+#[test]
 fn atomic_capacity_refusal() {
     let mut g = Mine::new(37);
-    let retained = Particle::new(v(230., 190.), Water, 0.);
-    g.world.p.resize(crate::fluid::LIMIT, retained);
+    let retained = Particle::new(g.pos - g.origin, Water, 0.);
+    // All particles must stay in the overlap so none can free space on unload.
+    g.world.p = vec![retained; crate::fluid::LIMIT];
     let before = g.world.cells.clone();
     let old = g.origin;
-    let refused = [(0, -2), (-2, -2), (-1, -1), (-1, -3)]
+    let refused = solids::DIR
         .into_iter()
-        .find(|&(i, j)| {
-            (i..i + 6).any(|x| {
-                (j..j + 7).any(|y| {
-                    (!(HOME.0..HOME.0 + 6).contains(&x) || !(HOME.1..HOME.1 + 7).contains(&y))
-                        && !terrain::generate(37, (x, y)).p.is_empty()
-                })
-            })
+        .map(|(i, j)| (HOME.0 + i, HOME.1 + j))
+        .find(|&anchor| {
+            keys(anchor)
+                .any(|k| !keys(HOME).any(|old| old == k) && !terrain::generate(37, k).p.is_empty())
         })
         .unwrap();
     assert!(!g.shift(refused));
@@ -417,7 +488,14 @@ fn chain_fatigue_and_restoration() {
         g.advance(Input::default());
     }
     let s = g.world.rigid.pose(h);
-    assert!((s.pos + s.rotate(props::HOOK)).distance(chain.anchor) < chain.length + 1.);
+    let anchor = g.world.rigid.parts[&h]
+        .prop
+        .unwrap()
+        .chain()
+        .unwrap()
+        .anchor;
+    assert_eq!(anchor + g.origin, v(181.5, 40.5));
+    assert!((s.pos + s.rotate(props::HOOK)).distance(anchor) < chain.length + 1.);
     for left in [1, 0] {
         let at = g.world.rigid.pose(h).pos + g.origin;
         g.pos = at - v(11., -4.);
