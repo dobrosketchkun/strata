@@ -61,3 +61,16 @@ For a longer settling test, run .\.venv\Scripts\python.exe check.py --soak. It a
 ## Real-time stress test
 
 Run .\run.bat --stress 60 or .\run.bat --stress 20 to render a six-second bridge collapse with five scripted blasts and the specified display cap. The dummy display excludes desktop presentation. Compare simulated seconds with elapsed seconds to check speed. The regular --test still runs a fixed number of frames uncapped.
+
+## Level streaming experiment
+
+Run level_lab.bat to open an independent water, sand and terrain test. Drag with Pan, or right-drag with any brush. Grid shows chunk edges. Dig through a floor, pan several screens away, then click Home to see the saved edit. Home moves the camera without resetting the simulation. Run .\level_lab.bat --check for the headless transfer and collision tests.
+
+The lab maps a 160 by 90 viewport into the existing 320 by 180 solver. Twelve 80 by 60 chunks share one spatial grid. At a camera shift, particles in departing chunks are stored in local coordinates along with the terrain mask. Retained particles are translated in place in the shared coordinate system. Returning chunks restore their saved state. New chunks use deterministic generation. The active set is bounded. Inactive snapshots stay in RAM until exit and their time is frozen. Moving to a window above the particle limit is refused without losing data.
+
+### Roadmap
+
+1. Compare a waterfall and draining pool with a large fixed reference. The current outer solver boundary can still dam offscreen flows. Keep adjacent chunks active around moving matter and queue transfers to wake the next chunk before an exposed edge becomes a wall.
+2. Track activity from particle motion, heat, blasts and edits. Sleep settled regions with hysteresis and wake neighbors on contact. Store heat and reaction timers. Define how far from the camera fire and gas should continue.
+3. Give each moving body one world ID. Index it in every chunk it overlaps and keep the entire body active during a transfer. Include connected structural supports across seams in fracture tests.
+4. Cache recent chunks in RAM under a byte budget. Persist changed chunks and entity records to versioned region files. Regenerate untouched terrain from the seed. Test revisits after process restart and profile frame time during fast camera motion.
