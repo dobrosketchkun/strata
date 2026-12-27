@@ -8,24 +8,64 @@ import pygame as pg
 from solver import Solver, ti, W, H, DT
 from world import World
 
-TOOLS = ["Water", "Sand", "Oil", "Fire", "Stone", "Timber", "Blast", "Erase"]
+import materials as mat
+
+TOOLS = [
+    "Water",
+    "Sand",
+    "Oil",
+    "Fire",
+    "Stone",
+    "Timber",
+    "Blast",
+    "Erase",
+    "Chisel",
+    "Smoke",
+    "Steam",
+    "Fuel gas",
+    "Lava",
+    "Snow",
+]
+KEYS = "12345678CQWELN"
+BRUSH = {
+    0: mat.WATER,
+    1: mat.SAND,
+    2: mat.OIL,
+    3: mat.FIRE,
+    9: mat.SMOKE,
+    10: mat.STEAM,
+    11: mat.GAS,
+    12: mat.LAVA,
+    13: mat.SNOW,
+}
 COLORS = [
-    "#45bafa",
-    "#f4c05d",
-    "#bc94ed",
-    "#fc7653",
-    "#8493a9",
-    "#d28c56",
-    "#ffc799",
-    "#e6ecf6",
+    mat.COLORS[BRUSH[i]]
+    if i in BRUSH
+    else {4: "#8493a9", 5: "#d28c56", 6: "#ffc799", 7: "#e6ecf6", 8: "#e4ba99"}[i]
+    for i in range(len(TOOLS))
 ]
-SCENES = ["Breakwater", "Dam release", "Hourglass", "Empty tank"]
-TIPS = [
-    "Cut both timber posts to drop the bridge.",
-    "Open the dam or ignite the violet oil.",
-    "Widen the throat to change the flow.",
-    "Draw timber from stone or the floor to anchor it.",
+ORDER = [0, 1, 2, 3, 4, 5, 6, 13, 12, 11, 10, 9, 8, 7]
+BUTTONS = {
+    tool: pg.Rect(20 + (i % 7) * 138, 630 + (i // 7) * 41, 132, 36)
+    for i, tool in enumerate(ORDER)
+}
+HINTS = [
+    "Quenches flames and cools lava. Sustained heat makes steam.",
+    "Shift the wind or raise cohesion to change how grains pile up.",
+    "Hold fire against the surface. Ignited oil feeds flames for several seconds.",
+    "Keep the flame near fuel. Timber needs sustained heat before it chars through.",
+    "Build a ceiling to trap gas. Cut a vent and watch the plume escape.",
+    "Build from stone or the floor. Exposed wood burns through in small patches.",
+    "Break structures and scatter particles with a radial impulse.",
+    "Remove matter cleanly without creating debris.",
+    "Chip stone and split wood. Right-drag works with any tool.",
+    "Drifts upward and lingers for 24 to 38 seconds. Try changing the wind.",
+    "Collect it under a roof. After 9 to 15 seconds it condenses and falls as water.",
+    "Rises and gathers under ceilings. Light the edge of a cloud to start a flame front.",
+    "Melts snow, heats fuel and boils water. Quenching it creates rocky grains.",
+    "Soft grains cling together. Fire or lava melts them into water.",
 ]
+SCENES = ["Breakwater", "Dam release", "Hourglass", "Empty tank", "Firebox"]
 PARAMS = [
     ("Gravity", 0, 200),
     ("Pressure", 0, 2400),
@@ -68,6 +108,20 @@ def box(rect, color=PANEL):
     pg.draw.rect(screen, color, rect, border_radius=6)
 
 
+def gas_layer(pixels, x, y, colors, kind):
+    # Splat airborne density into a soft 3x3 footprint. Draw solids over it.
+    mask = (kind >= mat.FIRE) & (kind <= mat.GAS)
+    if not mask.any():
+        return
+    layer = np.zeros((W + 2, H + 2, 3), np.int16)
+    rgb = colors[mask] - [19, 28, 42]
+    rgb[kind[mask] == mat.FIRE] = [245, 83, 12]
+    np.add.at(layer, (x[mask] + 1, y[mask] + 1), rgb)
+    horiz = layer[:-2] + 2 * layer[1:-1] + layer[2:]
+    light = (horiz[:, :-2] + 2 * horiz[:, 1:-1] + horiz[:, 2:]) // 11
+    pixels[:] = np.minimum(255, pixels + light)
+
+
 def render(w):
     screen.fill(BG)
     label("STRATA", 20, 15, ACCENT, 29)
@@ -80,15 +134,30 @@ def render(w):
         colors = palette[w.p[:, 4].astype(int)]
         colors[w.p[:, 6] == 1] = [216, 148, 83]
         colors[w.p[:, 6] == 2] = [141, 158, 175]
+        kind = w.p[:, 4]
+        fire = (kind == mat.FIRE) | (kind == mat.BURNING)
+        colors[fire, 1] = 95 + (w.p[fire, 5] * 260 % 139).astype(int)
+        smoke = kind == mat.SMOKE
+        fade = np.minimum(1.0, w.p[smoke, 5:6] / 5.0)
+        colors[smoke] = [19, 28, 42] + fade * [104, 116, 130]
+        oil = kind == mat.OIL
+        colors[oil, 0] += np.minimum(65, w.p[oil, 7] * 210).astype(int)
         shade = ((np.arange(len(x)) * 17) % 29 - 14)[:, None]
         # Close single-pixel gaps in water without changing the physics.
         wet = np.zeros((W, H), bool)
         wet[x, y] = w.p[:, 4] == 0
         fill = (wet[2:, 1:-1] & wet[:-2, 1:-1]) | (wet[1:-1, 2:] & wet[1:-1, :-2])
         pixels[1:-1, 1:-1][fill] = [39, 129, 207]
-        pixels[x, y] = np.clip(colors + shade, 0, 255)
+        gas_layer(pixels, x, y, colors, kind)
+        solid = (kind < mat.SMOKE) | (kind > mat.GAS)
+        pixels[x[solid], y[solid]] = np.clip((colors + shade)[solid], 0, 255)
     for coords, rgb in w.colors:
         pixels[coords] = rgb
+    if w.heat.any() and w.wood:
+        # Highlight charred spots on stationary timber.
+        coords, _ = w.colors[-1]
+        intensity = w.heat[coords[0] // 4, coords[1] // 4].clip(0, 1)[:, None]
+        pixels[coords] = pixels[coords] * (1 - intensity) + [245, 66, 23] * intensity
     pg.surfarray.blit_array(canvas, pixels)
     for body, piece in w.moving.items():
         if piece.surface is None:
@@ -109,32 +178,36 @@ def render(w):
     pg.transform.scale(canvas, VIEW.size, screen.subsurface(VIEW))
     screen.set_clip(VIEW)
     if VIEW.collidepoint(mouse):
-        pg.draw.circle(screen, COLORS[tool], mouse, radius * S, 1)
+        pg.draw.circle(screen, COLORS[8 if drag == 8 else tool], mouse, radius * S, 1)
     if paused:
         box((32, 88, 95, 32))
         label("PAUSED", 46, 93, ACCENT)
     if w.overflow:
         label("Dense cell limit reached", 720, 88, COLORS[3])
     screen.set_clip(None)
-    for i, name in enumerate(TOOLS):
-        x = 20 + 121 * i
-        box((x, 632, 113, 53), COLORS[i] if tool == i else PANEL)
-        label(i + 1, x + 10, 647, BG if tool == i else COLORS[i])
-        label(name, x + 31, 645, BG if tool == i else FG, 18)
-    label(TIPS[scene - 1], 20, 705, ACCENT, 18)
+    hover = next((i for i, r in BUTTONS.items() if r.collidepoint(mouse)), None)
+    for i, r in BUTTONS.items():
+        active = i == tool
+        box(r, COLORS[i] if active else "#253447" if i == hover else PANEL)
+        pg.draw.circle(screen, BG if active else COLORS[i], (r.x + 13, r.y + 18), 4)
+        label(TOOLS[i], r.x + 25, r.y + 6, BG if active else FG, 17)
+        label(KEYS[i], r.right - 23, r.y + 8, BG if active else MUTED, 14)
+    focus = hover if hover is not None else tool
+    label(TOOLS[focus], 20, 716, COLORS[focus], 18)
+    label(HINTS[focus], 116, 717, FG, 16)
     label(
         "Left drag   Paint       Right drag   Chisel       Wheel   Brush size       Space   Pause       .   Step       R   Reset",
         20,
-        747,
+        748,
         MUTED,
     )
     box((1000, 76, 260, 695))
     label("Experiments", 1020, 93, FG, 21)
     for i, name in enumerate(SCENES):
-        y = 137 + 44 * i
-        box((1016, y, 228, 36), "#214344" if i + 1 == scene else "#202c3c")
-        label(f"F{i + 1}", 1028, y + 7, ACCENT if i + 1 == scene else MUTED)
-        label(name, 1070, y + 7)
+        y = 132 + 37 * i
+        box((1016, y, 228, 32), "#214344" if i + 1 == scene else "#202c3c")
+        label(f"F{i + 1}", 1028, y + 5, ACCENT if i + 1 == scene else MUTED)
+        label(name, 1070, y + 5)
     label("Physics", 1020, 331, FG, 21)
     for i, (name, lo, hi) in enumerate(PARAMS):
         y = 376 + 48 * i
@@ -153,9 +226,9 @@ def render(w):
 
 
 def paint(w, x, y, kind):
-    if kind >= 6:
+    if kind in (6, 7, 8):
         w.cut((x, y), radius, kind == 6, chisel=kind == 8)
-    elif kind >= 4:
+    elif kind in (4, 5):
         for a in range(max(0, (x - radius)), min(W, (x + radius) + 1)):
             for b in range(max(0, (y - radius)), min(H, (y + radius) + 1)):
                 if (a + 0.5 - x) ** 2 + (b + 0.5 - y) ** 2 <= radius**2:
@@ -167,11 +240,15 @@ def paint(w, x, y, kind):
         grid = np.mgrid[-radius:radius:1.1, -radius:radius:1.1].reshape(2, -1).T
         points = np.round(grid[(grid**2).sum(1) < radius**2] + [x, y]).astype(int)
         occupied = np.zeros((W, H), bool)
-        occupied[tuple(np.rint(w.p[:, :2]).astype(int).T)] = True
+        existing = w.p
+        if kind == 3:
+            # Allow a flame to contact a full oil surface or a dense gas cloud.
+            existing = w.p[w.p[:, 4] == mat.FIRE]
+        occupied[tuple(np.rint(existing[:, :2]).astype(int).T)] = True
         valid = ((points > 0) & (points < [W, H])).all(1)
         points = points[valid]
         points = points[~occupied[tuple(points.T)]]
-        w.add([p for p in points if tuple(p) not in w.statics], kind)
+        w.add([p for p in points if tuple(p) not in w.statics], BRUSH[kind])
 
 
 def init(cpu):
@@ -184,8 +261,9 @@ def init(cpu):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--paused", action="store_true")
     parser.add_argument("--cpu", action="store_true")
-    parser.add_argument("--scene", type=int, choices=range(1, 5), default=1)
+    parser.add_argument("--scene", type=int, choices=range(1, 6), default=1)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
     mode.add_argument(
@@ -206,11 +284,11 @@ if __name__ == "__main__":
     canvas = pg.Surface((W, H))
     backdrop = np.full((W, H, 3), [19, 28, 42], np.uint8)
     backdrop[::10, ::10] = [45, 60, 79]
-    palette = np.array([pg.Color(c)[:3] for c in COLORS[:4] + ["#c2d7dd"]])
+    palette = np.array([pg.Color(c)[:3] for c in mat.COLORS])
     clock = pg.time.Clock()
     scene = args.scene
     w = World(solver, scene)
-    paused, running = False, True
+    paused, running = args.paused and not (args.test or args.stress), True
     tool, radius, slider, drag = 6, 9, None, None
     physics = PhysicsClock()
     if args.stress:
@@ -244,9 +322,9 @@ if __name__ == "__main__":
                     paused = step = True
                 elif e.key == pg.K_r:
                     reset = True
-                elif pg.K_1 <= e.key <= pg.K_8:
-                    tool = e.key - pg.K_1
-                elif pg.K_F1 <= e.key <= pg.K_F4:
+                elif pg.key.name(e.key).upper() in list(KEYS):
+                    tool = KEYS.index(pg.key.name(e.key).upper())
+                elif pg.K_F1 <= e.key <= pg.K_F5:
                     scene = e.key - pg.K_F1 + 1
                     reset = True
             if e.type == pg.MOUSEWHEEL:
@@ -263,11 +341,13 @@ if __name__ == "__main__":
                     paint(w, *last_paint, drag)
                     if drag == 6:
                         drag = None
-                elif 632 <= y < 685 and 20 <= x < 980:
-                    tool = (x - 20) // 121
+                elif 630 <= y < 707 and x < 980:
+                    tool = next(
+                        (i for i, r in BUTTONS.items() if r.collidepoint(e.pos)), tool
+                    )
                 elif 1016 <= x <= 1244:
-                    if 137 <= y < 313:
-                        scene = (y - 137) // 44 + 1
+                    if 132 <= y < 317:
+                        scene = (y - 132) // 37 + 1
                         reset = True
                     elif 376 <= y < 664:
                         slider = (y - 376) // 48
@@ -284,7 +364,7 @@ if __name__ == "__main__":
             w.params[slider] = lo + max(0, min(1, (mouse[0] - 1022) / 216)) * (hi - lo)
         if drag is not None and VIEW.collidepoint(mouse):
             pos = ((mouse[0] - 20) // S, (mouse[1] - 76) // S)
-            if drag < 4 or pos != last_paint:
+            if drag in BRUSH or pos != last_paint:
                 paint(w, *pos, drag)
                 last_paint = pos
         now = time.perf_counter()

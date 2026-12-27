@@ -1,6 +1,7 @@
 """Run check.py to exercise the actual physics kernels."""
 
 import numpy as np
+import materials as mat
 from main import init, PhysicsClock
 from world import World, W, H
 import time
@@ -16,7 +17,7 @@ print("Fixed rate, pause and single-step passed")
 s = init(False)
 # Four lightly touching grains each have two neighbors but no support.
 w = World(s, 4)
-w.p = np.zeros((4, 7), np.float32)
+w.p = np.zeros((4, 8), np.float32)
 w.p[:, 4] = 1
 w.p[:, :2] = 50 + np.array([[0, 0], [0, 1], [1, 0], [1, 1]]) * 1.077
 initial_y = w.p[:, 1].copy()
@@ -30,7 +31,7 @@ print("Unsupported sand fell", drop)
 w = World(s, 4)
 w.rock.update((x, y) for x in (99, 120) for y in range(H))
 w.rebuild()
-w.p = np.zeros((3, 7), np.float32)
+w.p = np.zeros((3, 8), np.float32)
 w.p[:, 4] = 1
 w.p[:, 0] = [100.51, 119.49, 110]
 w.p[:, 1] = 22
@@ -98,16 +99,59 @@ assert (
     == 200
 )
 print("Stone ledge severed")
-for scene in (1, 2, 3, 4):
+# Separate reaction pairs in zero gravity so contact times are reproducible.
+w = World(s, 4)
+w.params[0] = 0
+pairs = [
+    (mat.OIL, mat.FIRE),
+    (mat.WATER, mat.FIRE),
+    (mat.GAS, mat.FIRE),
+    (mat.LAVA, mat.WATER),
+    (mat.LAVA, mat.SNOW),
+]
+for i, (a, b) in enumerate(pairs):
+    w.add([[40 + i * 50, 70]], a)
+    w.add([[41 + i * 50, 70]], b)
+initial = w.p[:, 4].copy()
+w.tick()
+assert np.array_equal(initial, w.p[:, 4])
+for _ in range(29):
+    w.tick()
+assert w.p[0, 4] == mat.BURNING and w.p[3, 4] == mat.SMOKE and w.p[4, 4] == mat.FIRE, (
+    w.p[:6]
+)
+assert w.p[7, 4] == mat.STEAM and w.p[9, 4] in (mat.WATER, mat.STEAM)
+print("Delayed ignition, quenching, gas and melting passed")
+
+w = World(s, 4)
+w.rock.update((x, 50) for x in range(W))
+w.rebuild()
+w.add([[100, 95]], mat.SMOKE)
+w.add([[210, 100]], mat.STEAM)
+w.add([[150, 100]], mat.GAS)
+for _ in range(360):
+    w.tick()
+assert w.p[0, 4] == mat.SMOKE and 51 < w.p[0, 1] < 53 and w.p[0, 5] > 15, w.p
+assert w.p[1, 4] == mat.STEAM and w.p[2, 4] == mat.GAS and w.p[2, 1] < 62
+w.p[1, 5] = 0.01
+w.tick()
+assert w.p[1, 4] == mat.WATER
+print("Gas containment, smoke lifetime and condensation passed")
+
+w = World(s, 4)
+w.wood.update((x, y) for x in range(60, 65) for y in range(110, H))
+w.rebuild()
+w.fill(52, 160, 8, 15, mat.LAVA)
+for _ in range(30):
+    w.tick()
+assert len(w.wood) == 350
+for _ in range(100):
+    w.tick()
+assert len(w.wood) < 350, len(w.wood)
+print("Sustained wood heating passed")
+
+for scene in (1, 2, 3, 5):
     w = World(s, scene)
-    if scene == 4:
-        w.add([[50, 50], [51, 50], [100, 100], [101, 100]], 3)
-        w.p[0, 4] = 2
-        w.p[2, 4] = 0
-        w.tick()
-        assert list(w.p[:, 4]) == [3, 3, 4, 4]
-        print("Ignition and steam passed")
-        break
     t = time.perf_counter()
     for frame in range(240):
         if frame == 90 and scene == 2:
@@ -116,7 +160,9 @@ for scene in (1, 2, 3, 4):
         assert np.isfinite(w.p).all()
         assert (w.p[:, :2] > 0).all() and (w.p[:, :2] < [W, H]).all()
         assert not w.overflow
-    sand = w.p[w.p[:, 4] == 1]
+    if scene == 5:
+        assert (w.p[:, 4] == mat.BURNING).any() and (w.p[:, 4] == mat.SMOKE).any()
+    sand = w.p[(w.p[:, 4] == mat.SAND) & (w.p[:, 6] == 0)]
     print(scene, len(w.p), "ticks/s", round(240 / (time.perf_counter() - t)))
     if len(sand):
         print(

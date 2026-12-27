@@ -1,6 +1,7 @@
 import numpy as np
 import pymunk as pm
 from solver import W, H, TILE, LIMIT, DT
+from materials import WATER, SAND, OIL, FIRE, SMOKE, GAS, LAVA, SNOW, BURNING, LIFETIMES
 
 
 from solids import NEIGHBORS, groups, Piece, mesh, rectangle, sprite, texture, fracture
@@ -25,7 +26,8 @@ class World:
         self.params = [96.0, 850.0, 10.0, 0.85, 0.0, 0.0]
         self.overflow = False
         self.frame = 0
-        self.p = np.empty((0, 7), np.float32)
+        self.heat = np.zeros((W // 4, H // 4), np.float32)
+        self.p = np.empty((0, 8), np.float32)
         self.rng = np.random.default_rng(7)
         corners = [(0, 0), (W, 0), (W, H), (0, H), (0, 0)]
         for a, b in zip(corners, corners[1:]):
@@ -61,6 +63,19 @@ class World:
                         rect(self.rock, x, y, 1, 1)
                         rect(self.rock, 63 - x, y, 1, 1)
             self.fill(75, 2, 170, 68, 1)
+        elif scene == 5:
+            # Two roof vents, a timber baffle, and a shallow oil pan.
+            rect(self.rock, 0, 5, 21, 1)
+            rect(self.rock, 24, 5, 16, 1)
+            rect(self.rock, 43, 5, 21, 1)
+            rect(self.rock, 24, 27, 2, 9)
+            rect(self.rock, 42, 29, 2, 7)
+            rect(self.wood, 14, 21, 1, 15)
+            self.fill(3, 155, 64, 23, OIL)
+            self.fill(135, 159, 68, 19, WATER)
+            self.fill(232, 150, 78, 28, SNOW)
+            self.fill(16, 38, 65, 12, GAS)
+            self.fill(16, 152, 14, 7, FIRE)
         self.rebuild()
 
     def fill(self, x, y, w, h, m):
@@ -71,15 +86,15 @@ class World:
         points = np.asarray(points)[: LIMIT - len(self.p)]
         if not len(points):
             return
-        new = np.zeros((len(points), 7), np.float32)
+        new = np.zeros((len(points), 8), np.float32)
         new[:, :2] = points + self.rng.uniform(-0.025, 0.025, points.shape)
         new[:, :2] = np.clip(new[:, :2], 0.51, [W - 0.51, H - 0.51])
         new[:, 4] = m
         # Slot 5 holds a persistent wall-contact offset for sand, lifetime for gas.
-        if m == 1:
+        if m in (SAND, SNOW):
             new[:, 5] = self.rng.uniform(0, 0.06, len(points))
-        elif m >= 3:
-            new[:, 5] = self.rng.uniform(0.6, 1.8, len(points))
+        elif m in LIFETIMES:
+            new[:, 5] = self.rng.uniform(*LIFETIMES[m], len(points))
         self.p = np.concatenate((self.p, new))
 
     def detach(self, cells, stone=False, parent=None, source=None):
@@ -282,6 +297,63 @@ class World:
         if changed:
             self.rebuild()
 
+    def combustion(self):
+        # Sample every 0.2 s. Accumulate exposure in 4-pixel patches and
+        # erode at most one hot spot per sample to bound geometry rebuilds.
+        kind = self.p[:, 4]
+        hot = (kind == FIRE) | (kind == LAVA) | (kind == BURNING)
+        self.heat[:] = np.maximum(0.0, self.heat - 0.08)
+        if not hot.any():
+            return
+        xy = self.p[hot, :2].astype(int) // 4
+        mask = np.zeros_like(self.heat, dtype=bool)
+        mask[tuple(xy.T)] = True
+        self.heat[mask] = np.minimum(1.5, self.heat[mask] + 0.28)
+        water = self.p[kind == WATER, :2].astype(int) // 4
+        self.heat[tuple(water.T)] = 0
+        # Fuel burns in place and feeds a smaller number of rising flames.
+        fuel = self.p[kind == BURNING, :2]
+        if len(fuel):
+            emit = self.rng.choice(fuel, min(24, 1 + len(fuel) // 12), replace=False)
+            self.add(emit - [0, 1.2], FIRE)
+        if not self.wood and not self.moving:
+            return
+        # Select exposed wood by its location in the heat grid. This also
+        # catches beams whose surface lies exactly on a grid boundary.
+        if self.heat.max() < 1.0:
+            return
+        candidates = []
+        if self.wood:
+            x, y = self.colors[-1][0]
+            for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+                hot = (
+                    self.heat[
+                        (x + dx).clip(0, W - 1) // 4, (y + dy).clip(0, H - 1) // 4
+                    ]
+                    >= 1.0
+                )
+                if hot.any():
+                    i = self.rng.choice(np.flatnonzero(hot))
+                    candidates.append((x[i] + 0.5, y[i] + 0.5))
+        for body, piece in self.moving.items():
+            if piece.stone:
+                continue
+            for offset, _, _, _ in piece.boxes:
+                q = body.local_to_world(offset)
+                if (
+                    0 <= q.x < W
+                    and 0 <= q.y < H
+                    and self.heat[int(q.x) // 4, int(q.y) // 4] >= 1.0
+                ):
+                    candidates.append(q)
+                    break
+        if candidates:
+            point = pm.Vec2d(*candidates[self.rng.integers(len(candidates))])
+            a, b = int(point.x) // 4, int(point.y) // 4
+            self.heat[max(0, a - 1) : a + 2, max(0, b - 1) : b + 2] = 0
+            self.cut(point, 2.2, wood_only=True)
+            self.add([point + (dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)], FIRE)
+
     def collision_boxes(self):
         # Reuse box layout between edits. Transform every box of a body in one batch.
         if self.geometry_dirty:
@@ -329,13 +401,11 @@ class World:
                     body.apply_impulse_at_world_point(
                         tuple(dynamic[i]), tuple(boxes[len(self.fixed) + i, :2])
                     )
-            expired = (self.p[:, 4] >= 3) & (self.p[:, 5] <= 0)
+            expired = (self.p[:, 4] == SMOKE) & (self.p[:, 5] <= 0)
             if expired.any():
                 self.p = self.p[~expired]
-            if self.frame % 5 == 0:
-                flames = self.p[self.p[:, 4] == 3]
-                if len(flames):
-                    self.cut(self.rng.choice(flames)[:2], 5, wood_only=True)
+        if self.frame % 12 == 0:
+            self.combustion()
         for body in self.moving:
             if body.velocity.length > 100:
                 body.velocity = body.velocity.normalized() * 100
