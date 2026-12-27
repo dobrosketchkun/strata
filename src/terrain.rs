@@ -268,10 +268,15 @@ impl Stamp<'_> {
                 self.rect(-3, -34, 4, 6, AIR)
             }
             _ => {
+                // Overhanging rock and a hoist beam above the landing.
+                for t in 0..22 {
+                    self.rect(12 + t / 3, -62 + t, 32 - t * 2 / 3, 1, ROCK);
+                }
+                self.rect(15, -42, 26, 3, WOOD);
                 self.bridge(9, 14, 42);
                 self.bin(-67, -28, 36, 21, Sand);
                 self.bin(54, -13, 27, 22, Water);
-                for a in [-66, -35, 55, 77] {
+                for a in [-66, -51, 55, 77] {
                     self.rect(
                         a,
                         if a < 0 { -4 } else { 12 },

@@ -309,6 +309,22 @@ impl World {
         for h in ids {
             self.damage(h, p, r, energy, tool == Blast)
         }
+        if tool == Blast {
+            let mut sever = vec![];
+            for (&h, b) in &self.rigid.parts {
+                if let Some(c) = b.prop.and_then(props::Prop::chain) {
+                    let pose = self.rigid.pose(h);
+                    let d = pose.pos + pose.rotate(props::HOOK) - c.anchor;
+                    let t = ((p - c.anchor).dot(d) / d.length_squared().max(0.001)).clamp(0., 1.);
+                    if p.distance(c.anchor + t * d) <= r {
+                        sever.push(h)
+                    }
+                }
+            }
+            for h in sever {
+                self.rigid.sever(h)
+            }
+        }
         let mut changed = false;
         let (x, y) = cell(p);
         let reach = (r * 2.5) as i32 + 6;
@@ -521,10 +537,33 @@ impl World {
             b.vel = vel;
             self.boxes.push(b)
         }
+        // A shot, fire or corrosion can remove the support itself.
+        let unsupported: Vec<_> = self
+            .rigid
+            .parts
+            .iter()
+            .filter_map(|(&h, b)| {
+                let c = b.prop?.chain()?;
+                (self.at(cell(c.anchor)) == AIR).then_some(h)
+            })
+            .collect();
+        for h in unsupported {
+            self.rigid.sever(h)
+        }
         self.rigid.boxes(&mut self.boxes);
         let impulses = self.solver.advance(&mut self.p, &self.boxes, self.params);
+        let mut detonations = vec![];
         for (h, p, speed) in self.rigid.step(self.params[0], impulses) {
-            self.damage(h, p, (speed * 0.05).min(8.), speed * 0.23, false)
+            if self.rigid.parts[&h].prop.is_some_and(props::Prop::armed) {
+                detonations.push(self.rigid.pose(h).pos);
+                self.rigid.remove(h);
+            } else {
+                self.damage(h, p, (speed * 0.05).min(8.), speed * 0.23, false)
+            }
+        }
+        // Finish handling contacts before blasts can invalidate other handles.
+        for p in detonations {
+            self.cut(p, 16., Blast)
         }
         if self.tick.is_multiple_of(4) && self.p.iter().any(|q| q.kind as u8 >= Kind::Ore as u8) {
             self.react()

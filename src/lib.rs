@@ -43,6 +43,7 @@ impl Clock {
     }
 }
 pub mod checks;
+pub mod props;
 #[cfg(test)]
 mod regression;
 pub mod terrain;

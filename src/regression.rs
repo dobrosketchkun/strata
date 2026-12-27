@@ -164,6 +164,7 @@ fn gas_retention() {
 #[test]
 fn smoke_in_flight() {
     let mut g = Mine::new(37);
+    g.world.rigid = solids::Rigid::new(SIZE, true);
     g.world.cells.fill(0);
     g.world.p.clear();
     g.world.rect(80, 18, 35, 3, WOOD);
@@ -203,6 +204,7 @@ fn smoke_in_flight() {
 #[test]
 fn streaming_beam() {
     let mut g = Mine::new(37);
+    g.world.rigid = solids::Rigid::new(SIZE, true);
     g.world.cells.fill(0);
     g.world.p.clear();
     g.world.rect(0, 225, 480, 5, ROCK);
@@ -362,4 +364,116 @@ fn atomic_capacity_refusal() {
     assert_eq!(g.origin, old);
     assert_eq!(g.world.p.len(), crate::fluid::LIMIT);
     assert!(g.world.cells == before);
+}
+fn near_prop(g: &Mine, pos: V) -> solids::Handle {
+    let r = &g.world.rigid;
+    *r.parts
+        .iter()
+        .find(|(h, b)| b.prop.is_some() && (r.pose(**h).pos + g.origin).distance(pos) < 3.)
+        .expect("expected prop")
+        .0
+}
+#[test]
+fn loose_crate_and_kick_reach() {
+    let mut g = Mine::new(37);
+    let crate_pos = v(131., 91.);
+    let h = near_prop(&g, crate_pos);
+    assert!(!g.kick(v(192., 90.)));
+    let block = cell(v(139., 91.) - g.origin);
+    g.world.rect(block.0, block.1 - 6, 1, 11, ROCK);
+    assert!(!g.kick(crate_pos));
+    g.world.rect(block.0, block.1 - 6, 1, 11, AIR);
+    assert!(g.kick(crate_pos));
+    let s = g.world.rigid.pose(h);
+    assert!(s.vel.x < -20. && s.vel.y < 0.);
+    assert!(g.world.blasts.is_empty());
+    for _ in 0..18 {
+        g.advance(Input::default());
+    }
+    assert!((g.world.rigid.pose(h).pos + g.origin).x < 121.);
+}
+#[test]
+fn chain_fatigue_and_restoration() {
+    let mut g = Mine::new(37);
+    let pos = v(181.5, 71.);
+    let h = near_prop(&g, pos);
+    g.pos = pos - v(11., -4.);
+    g.hover = true;
+    g.advance(Input {
+        kick: Some(pos),
+        ..Default::default()
+    });
+    for _ in 0..20 {
+        g.advance(Input::default());
+    }
+    let at = g.world.rigid.pose(h).pos + g.origin;
+    assert!(at.x > pos.x + 3.);
+    assert!(g.shift((0, -2)) && g.shift((100, -100)) && g.shift(HOME));
+    let h = near_prop(&g, at);
+    let chain = g.world.rigid.parts[&h].prop.unwrap().chain().unwrap();
+    assert_eq!(chain.links, 2);
+    assert_eq!(chain.anchor + g.origin, v(181.5, 40.5));
+    for _ in 0..100 {
+        g.advance(Input::default());
+    }
+    let s = g.world.rigid.pose(h);
+    assert!((s.pos + s.rotate(props::HOOK)).distance(chain.anchor) < chain.length + 1.);
+    for left in [1, 0] {
+        let at = g.world.rigid.pose(h).pos + g.origin;
+        g.pos = at - v(11., -4.);
+        g.advance(Input {
+            kick: Some(at),
+            ..Default::default()
+        });
+        assert_eq!(
+            g.world.rigid.parts[&h]
+                .prop
+                .unwrap()
+                .chain()
+                .map_or(0, |c| c.links),
+            left
+        );
+        for _ in 0..19 {
+            g.advance(Input::default());
+        }
+    }
+    assert!(g.world.rigid.parts[&h].prop.unwrap().chain().is_none());
+}
+#[test]
+fn impact_keg() {
+    let mut g = Mine::new(37);
+    let keg = v(192., 90.);
+    let h = near_prop(&g, keg);
+    for _ in 0..90 {
+        g.advance(Input::default());
+    }
+    assert!(!g.world.rigid.parts[&h].prop.unwrap().armed());
+    assert!(g.world.blasts.is_empty());
+    g.pos = v(181., 94.);
+    g.advance(Input {
+        kick: Some(keg),
+        ..Default::default()
+    });
+    assert!(g.world.rigid.parts[&h].prop.unwrap().armed());
+    assert!(g.world.blasts.is_empty());
+    let p = g.world.rigid.pose(h).pos + g.origin;
+    assert!(g.shift((22, -22)) && g.shift(HOME));
+    let h = near_prop(&g, p);
+    assert!(g.world.rigid.parts[&h].prop.unwrap().armed());
+    let mut frames = 0;
+    while g.world.blasts.is_empty() && frames < 120 {
+        g.advance(Input::default());
+        frames += 1;
+    }
+    assert!((3..120).contains(&frames), "detonation at tick {frames}");
+    assert_eq!(g.world.blasts.len(), 1);
+    assert!(!g.world.rigid.parts.contains_key(&h));
+    assert_eq!(g.world.at(cell(v(208., 86.) - g.origin)), AIR);
+    assert!(g.shift((-90, 300)) && g.shift(HOME));
+    assert!(g.world.rigid.parts.iter().all(|(&id, b)| !matches!(
+        b.prop,
+        Some(props::Prop::Keg { .. })
+    ) || (g.world.rigid.pose(id).pos + g.origin)
+        .distance(keg)
+        > 12.))
 }

@@ -138,6 +138,7 @@ impl Pose {
     }
 }
 pub struct Piece {
+    pub prop: Option<props::Prop>,
     pub cells: Cells,
     pub stone: bool,
     pub origin: V,
@@ -158,6 +159,7 @@ impl Piece {
         }
         let boxes = mesh(mask, size, min - origin);
         Self {
+            prop: None,
             cells,
             stone,
             origin,
@@ -195,6 +197,8 @@ pub struct Rigid {
     broad: BroadPhaseMultiSap,
     narrow: NarrowPhase,
     joints: ImpulseJointSet,
+    ceiling: Handle,
+    chains: HashMap<Handle, ImpulseJointHandle>,
     multi: MultibodyJointSet,
     ccd: CCDSolver,
     terrain: Vec<ColliderHandle>,
@@ -224,6 +228,8 @@ impl Rigid {
             b
         });
         Self {
+            ceiling: bodies.insert(RigidBodyBuilder::fixed()),
+            chains: HashMap::new(),
             parts: HashMap::new(),
             bodies,
             colliders,
@@ -273,10 +279,18 @@ impl Rigid {
             h,
             &mut self.bodies,
         );
+        if let Some(c) = piece.prop.and_then(props::Prop::chain) {
+            let joint = RopeJointBuilder::new(c.length)
+                .local_anchor1(point![c.anchor.x, c.anchor.y])
+                .local_anchor2(point![props::HOOK.x, props::HOOK.y]);
+            self.chains
+                .insert(h, self.joints.insert(self.ceiling, h, joint, true));
+        }
         self.parts.insert(h, piece);
         h
     }
     pub fn remove(&mut self, h: Handle) -> Piece {
+        self.chains.remove(&h);
         self.bodies.remove(
             h,
             &mut self.islands,
@@ -287,7 +301,50 @@ impl Rigid {
         );
         self.parts.remove(&h).unwrap()
     }
+    pub fn sever(&mut self, h: Handle) {
+        if let Some(j) = self.chains.remove(&h) {
+            self.joints.remove(j, true);
+            self.parts.get_mut(&h).unwrap().prop = Some(props::Prop::Weight(None));
+        }
+    }
+    pub fn kick(&mut self, h: Handle, dir: V, contact: V) {
+        let piece = self.parts.get_mut(&h).unwrap();
+        let mut snap = false;
+        let speed = match &mut piece.prop {
+            Some(props::Prop::Keg { armed }) => {
+                *armed = true;
+                94.
+            }
+            Some(props::Prop::Weight(Some(c))) => {
+                c.links -= 1;
+                snap = c.links == 0;
+                if snap {
+                    68.
+                } else {
+                    37.
+                }
+            }
+            Some(props::Prop::Weight(None)) => 54.,
+            _ => (550. / (piece.cells.len() as f32).sqrt()).clamp(14., 80.),
+        };
+        if snap {
+            self.sever(h)
+        }
+        let b = &mut self.bodies[h];
+        let impulse = rv(dir * speed) * b.mass();
+        let p = gv(*b.translation()).lerp(contact, 0.28);
+        b.apply_impulse_at_point(impulse, point![p.x, p.y], true);
+    }
     pub fn translate(&mut self, h: Handle, p: V) {
+        let delta = p - gv(*self.bodies[h].translation());
+        if let Some(props::Prop::Weight(Some(c))) = &mut self.parts.get_mut(&h).unwrap().prop {
+            c.anchor += delta;
+            self.joints
+                .get_mut(self.chains[&h])
+                .unwrap()
+                .data
+                .set_local_anchor1(point![c.anchor.x, c.anchor.y]);
+        }
         self.bodies[h].set_translation(rv(p), true)
     }
     pub fn pose(&self, h: Handle) -> Pose {
@@ -412,8 +469,12 @@ impl Rigid {
                     let speed = (a - b).dot(gv(m.normal)) * (1. / (28. * inv)).sqrt().min(1.);
                     for h in ids.into_iter().flatten() {
                         if let Some(piece) = self.parts.get(&h) {
-                            if piece.cells.len() >= 50
-                                && speed > if piece.stone { 90. } else { 98. }
+                            let detonates = piece.prop.is_some_and(props::Prop::armed)
+                                && !ids.contains(&self.player)
+                                && speed > 8.;
+                            if detonates
+                                || (piece.cells.len() >= 50
+                                    && speed > if piece.stone { 90. } else { 98. })
                             {
                                 let entry = hits.entry(h).or_default();
                                 if speed > entry.1 {

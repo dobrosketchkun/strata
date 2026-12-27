@@ -1,4 +1,4 @@
-﻿# Strata
+# Strata
 
 The Rust project has two native applications. Run them from this directory with a stable Rust toolchain. Cargo downloads the locked dependencies and compiles them on the first run. Both applications simulate particles on the CPU with Rayon, use Rapier for rigid bodies and display the resulting pixel buffer with Macroquad.
 
@@ -18,6 +18,16 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 ## The Sump
 
 Walk with A/D or the arrow keys. Use W or Space to rise and S to descend. Hold the right button to fly toward the pointer. Click Hover for unlimited flight without gravity. Hold the left button to blast. The first solid along the shot takes the hit. Point at a pixel to inspect it below the view. Home returns to the landing without resetting the mine. Pause stops the simulation.
+
+Click **Kick** to switch the left button between kicking and blasting. Aim at a nearby object and hold to repeat. Middle-click or hold E for a kick without changing modes. You can kick loose pieces of broken structures too.
+
+| Starting dock | What to try |
+| --- | --- |
+| Braced crate on the left | Kick it under the hopper. Blast it to split the wood. |
+| Hanging counterweight | Fly up beside the weight and kick it as it swings back. Three landed kicks snap the chain. Point at the links to see how many hits remain, or blast the chain directly. |
+| Red impact keg on the right | Stand beside the keg on the bridge and kick it toward the tank. It flashes when armed and explodes on a hard landing or collision. |
+
+More props appear in open spaces throughout the mine. Moving props, damaged chains and armed kegs retain their state when you leave and return.
 
 Run `expedition.bat --seed 123` to explore a different mine. Try draining the reservoir on the right and cutting the bridge, or shoot down a suspended skip. The invulnerable miner can stand on fallen pieces. Terrain generates in every direction from warped noise and scattered landmarks. Seeds are repeatable within Rust. The Rust random generator and rigid-body solver differ from Python, so placement and trajectories can vary between implementations.
 

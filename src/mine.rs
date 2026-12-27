@@ -69,6 +69,7 @@ pub struct Input {
     pub down: bool,
     pub fly: Option<V>,
     pub aim: Option<V>,
+    pub kick: Option<V>,
 }
 pub struct Mine {
     pub world: World,
@@ -83,6 +84,7 @@ pub struct Mine {
     pub walk: f32,
     pub blocked: bool,
     cooldown: u32,
+    pub boot: Option<(V, usize, bool)>,
     active: HashSet<Cell>,
     saved: tempfile::TempDir,
     frozen: HashMap<Cell, Vec<(Piece, Pose)>>,
@@ -102,6 +104,7 @@ impl Mine {
             walk: 0.,
             blocked: false,
             cooldown: 0,
+            boot: None,
             active: HashSet::new(),
             saved: tempfile::tempdir().expect("create temporary mine"),
             frozen: HashMap::new(),
@@ -169,6 +172,7 @@ impl Mine {
             }
         }
         let mut particles = Vec::with_capacity(w.p.len());
+        let mut fresh = vec![];
         for mut q in w.p.iter().copied() {
             let local_key = key(q.p);
             let old = key(self.origin);
@@ -184,10 +188,13 @@ impl Mine {
         for (k, page) in incoming {
             let d = origin(k) - next;
             place(&mut cells, &page, d);
-            particles.extend(page.p.into_iter().map(|mut q| {
+            particles.extend(page.p.iter().copied().map(|mut q| {
                 q.p += d;
                 q
-            }))
+            }));
+            if !file(dir, k).exists() {
+                fresh.push((k, page))
+            }
         }
         if particles.len() > LIMIT {
             return false;
@@ -208,15 +215,21 @@ impl Mine {
                 w.rigid.translate(h, s.pos + delta)
             } else {
                 s.pos += self.origin;
-                self.frozen
-                    .entry(key(s.pos))
-                    .or_default()
-                    .push((w.rigid.remove(h), s))
+                self.frozen.entry(key(s.pos)).or_default().push({
+                    let mut part = w.rigid.remove(h);
+                    if let Some(props::Prop::Weight(Some(chain))) = &mut part.prop {
+                        chain.anchor += self.origin
+                    }
+                    (part, s)
+                })
             }
         }
         for &k in &new {
             if let Some(parts) = self.frozen.remove(&k) {
-                for (b, mut s) in parts {
+                for (mut b, mut s) in parts {
+                    if let Some(props::Prop::Weight(Some(chain))) = &mut b.prop {
+                        chain.anchor -= next
+                    }
                     s.pos -= next;
                     w.rigid.insert(b, s);
                 }
@@ -232,6 +245,9 @@ impl Mine {
                 point_in(p, xy(SIZE)).then_some((cell(p / 4.), t))
             })
             .collect();
+        for (k, page) in fresh {
+            props::populate(seed, k, &page, origin(k) - next, w);
+        }
         w.p = particles;
         w.cells = cells;
         self.origin = next;
@@ -313,6 +329,42 @@ impl Mine {
             .lerp(self.pos - v(0., 13.), 0.15)
             .clamp(self.origin + half, self.origin + xy(SIZE) - half)
     }
+    pub fn kick(&mut self, target: V) -> bool {
+        let p = self.pos - v(0., 4.) - self.origin;
+        let aim = (target - self.origin - p).normalize_or_zero();
+        if aim == V::ZERO {
+            return false;
+        }
+        // Sweep the boot along a narrow fan. Stop each ray at solid terrain.
+        let mut hit = None;
+        for angle in [0., -0.12, 0.12, -0.25, 0.25, -0.4, 0.4] {
+            let dir = V::from_angle(angle).rotate(aim);
+            for i in 1..=28 {
+                let contact = p + dir * (i as f32 * 0.5);
+                if self.world.at(cell(contact)) != AIR {
+                    break;
+                }
+                if let Some((&h, _)) = self.world.rigid.parts.iter().find(|(h, b)| {
+                    b.cells
+                        .contains(&cell(self.world.rigid.pose(**h).local(contact) + b.origin))
+                }) {
+                    hit = Some((h, contact));
+                    break;
+                }
+            }
+            if hit.is_some() {
+                break;
+            }
+        }
+        self.boot = Some((aim, self.world.tick, hit.is_some()));
+        if let Some((h, contact)) = hit {
+            let dir = (aim - V::Y * 0.48).normalize_or_zero();
+            self.world.rigid.kick(h, dir, contact);
+            true
+        } else {
+            false
+        }
+    }
     pub fn shoot(&mut self, target: V) {
         let p = self.pos - v(0., 5.) - self.origin;
         let d = target - self.origin - p;
@@ -330,7 +382,17 @@ impl Mine {
     pub fn advance(&mut self, input: Input) {
         self.movement(input);
         self.cooldown = self.cooldown.saturating_sub(1);
-        if let Some(t) = input.aim {
+        if self
+            .boot
+            .is_some_and(|(_, tick, _)| self.world.tick - tick >= 18)
+        {
+            self.boot = None
+        }
+        if let Some(t) = input.kick {
+            if self.boot.is_none() {
+                self.kick(t);
+            }
+        } else if let Some(t) = input.aim {
             if self.cooldown == 0 {
                 self.shoot(t)
             }

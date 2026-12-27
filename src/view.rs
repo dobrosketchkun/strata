@@ -57,6 +57,13 @@ impl Canvas {
             6 => "Splinters",
             7 => "Rubble",
             8 => "Miner",
+            28 => "Freight crate",
+            29 => "Impact keg",
+            30 => "Armed keg",
+            31 => "Counterweight",
+            32 => "Chain ? 1 hit left",
+            33 => "Chain ? 2 hits left",
+            34 => "Chain ? 3 hits left",
             id => NAMES[(id - 9) as usize],
         };
         (name, self.rgb[i])
@@ -294,6 +301,34 @@ impl Canvas {
         for (&h, piece) in &w.rigid.parts {
             let s = w.rigid.pose(h);
             let pos = s.pos - xy(offset);
+            if let Some(prop) = piece.prop {
+                if let Some(c) = prop.chain() {
+                    let a = c.anchor - xy(offset) - V::splat(0.5);
+                    let b = pos + s.rotate(props::HOOK) - V::splat(0.5);
+                    let steel = match c.links {
+                        1 => 0xff633d,
+                        2 => 0xffad4d,
+                        _ => 0xa0c5ce,
+                    };
+                    let count = (a.distance(b) / 5.).round().max(1.) as i32;
+                    let side = (b - a).normalize_or_zero().perp();
+                    let step = (b - a) / count as f32;
+                    self.line(a, b, 0x233240, prop.id());
+                    for i in 0..count {
+                        let p = a + step * i as f32;
+                        let q = p + step * 0.6;
+                        self.line(p - side, p + side, steel, prop.id());
+                        self.line(p - side, q - side, steel, prop.id());
+                        self.line(p + side, q + side, 0x527081, prop.id());
+                        self.line(q - side, q + side, 0x779299, prop.id());
+                        self.line(q, p + step, steel, prop.id());
+                    }
+                    self.line(a - V::X * 2., a + V::X * 2., 0xd89649, prop.id());
+                }
+                if prop.armed() {
+                    self.glow(pos, 13, 0xff5419, 0.55 + (w.tick as f32 * 0.5).sin() * 0.25);
+                }
+            }
             let radius = (piece.max - piece.min).length();
             let (xmin, ymin) = cell(pos - V::splat(radius));
             let (xmax, ymax) = cell(pos + V::splat(radius));
@@ -302,6 +337,10 @@ impl Canvas {
                 for x in xmin.max(0)..=xmax.min(self.w - 1) {
                     let local = cell(axis.rotate(center((x, y)) - pos) + piece.origin);
                     if piece.cells.contains(&local) {
+                        if let Some(prop) = piece.prop {
+                            self.put((x, y), prop.color(local, w.tick), prop.id());
+                            continue;
+                        }
                         let (a, b) = local;
                         let m = if piece.stone { ROCK } else { WOOD };
                         let col = surface(
@@ -425,7 +464,24 @@ impl Canvas {
             self.line(p + V::Y * i, q + V::Y * i, ink, 8)
         }
         self.line(p, q, 0xa69585, 8);
-        self.put(cell(q), 0xffdf77, 8)
+        self.put(cell(q), 0xffdf77, 8);
+        if let Some((direction, born, hit)) = g.boot {
+            let age = (t - born) as f32;
+            if age < 13. {
+                let hip = pos - v(0., 3.);
+                let toe = hip + direction * (2. + 9. * (age * std::f32::consts::PI / 13.).sin());
+                self.line(hip, toe, ink, 8);
+                self.line(hip + V::Y, toe + V::Y, 0x338591, 8);
+                self.line(toe - direction, toe + direction * 2., 0xffbe68, 8);
+                if hit && age < 8. {
+                    for i in -2..=2 {
+                        let d = V::from_angle(i as f32 * 0.55).rotate(direction);
+                        let spark = hip + direction * 10. + age * d;
+                        self.line(spark, spark + d, 0xffe782, 0)
+                    }
+                }
+            }
+        }
     }
     pub fn image(&self) -> Image {
         let mut image = Image::gen_image_color(self.w as u16, self.h as u16, WHITE);

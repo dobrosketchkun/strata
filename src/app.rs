@@ -363,6 +363,8 @@ pub async fn expedition(seed: u32) {
     let mut clock = Clock::default();
     let mut paused = arg("--paused");
     let mut queued = None;
+    let mut kick_mode = false;
+    let mut kick = None;
     let mut target = START + v(40., 0.);
     loop {
         let m = ui(v(1152., 716.));
@@ -370,9 +372,20 @@ pub async fn expedition(seed: u32) {
         let click = is_mouse_button_pressed(MouseButton::Left);
         if inside {
             target = g.viewport() + m / 6.;
-            if click && !paused {
+            if !paused
+                && (is_mouse_button_pressed(MouseButton::Middle)
+                    || is_key_pressed(KeyCode::E)
+                    || click && kick_mode)
+            {
+                kick = Some(target)
+            } else if click && !paused {
                 queued = Some(target)
             }
+        }
+        if button(Rect::new(737., 662., 94., 39.), "Kick", kick_mode, m) {
+            kick_mode = !kick_mode;
+            kick = None;
+            queued = None;
         }
         if button(
             Rect::new(838., 662., 94., 39.),
@@ -385,6 +398,7 @@ pub async fn expedition(seed: u32) {
         }
         if button(Rect::new(939., 662., 94., 39.), "Home", false, m) {
             g.home();
+            kick = None;
             queued = None
         }
         if button(
@@ -395,6 +409,7 @@ pub async fn expedition(seed: u32) {
         ) || is_key_pressed(KeyCode::P)
         {
             paused = !paused;
+            kick = None;
             queued = None
         }
         let key = is_key_down;
@@ -405,8 +420,16 @@ pub async fn expedition(seed: u32) {
                 lift: key(KeyCode::W) || key(KeyCode::Space) || key(KeyCode::Up),
                 down: key(KeyCode::S) || key(KeyCode::Down),
                 fly: (inside && is_mouse_button_down(MouseButton::Right)).then_some(target),
+                kick: kick.take().or_else(|| {
+                    (inside
+                        && (is_mouse_button_down(MouseButton::Middle)
+                            || key(KeyCode::E)
+                            || kick_mode && is_mouse_button_down(MouseButton::Left)))
+                    .then_some(target)
+                }),
                 aim: queued.take().or_else(|| {
-                    (inside && is_mouse_button_down(MouseButton::Left)).then_some(target)
+                    (!kick_mode && inside && is_mouse_button_down(MouseButton::Left))
+                        .then_some(target)
                 }),
             })
         }
@@ -432,8 +455,10 @@ pub async fn expedition(seed: u32) {
                 "Paused"
             } else if g.blocked || g.world.overflow {
                 "Simulation capacity reached"
+            } else if kick_mode {
+                "Left click   Kick nearby object     ?     Click Kick again to switch back to Blast"
             } else {
-                "A / D   Walk       W / S   Rise / descend       Right drag   Fly       Left click   Blast"
+                "A/D  Walk     W/S  Rise / descend     Right  Fly     Left  Blast     Middle or E  Kick"
             },
             16.,
             686.,
@@ -443,9 +468,9 @@ pub async fn expedition(seed: u32) {
         show_mouse(!inside);
         if inside {
             let (name, c) = canvas.inspect(cell(m / 6.));
-            panel(Rect::new(660., 663., 14., 14.), c);
-            draw_rectangle_lines(660., 663., 14., 14., 1., color(DIM));
-            text(name, 684., 658., 21, 0xffda99);
+            panel(Rect::new(532., 663., 14., 14.), c);
+            draw_rectangle_lines(532., 663., 14., 14., 1., color(DIM));
+            text(name, 556., 660., 18, 0xffda99);
             for d in [V::X, -V::X, V::Y, -V::Y] {
                 let p = m + d * 4.;
                 let q = m + d * 10.;
