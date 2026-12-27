@@ -426,12 +426,12 @@ def paint(w, x, y, kind):
         w.add([p for p in points if tuple(p) not in w.statics], BRUSH[kind])
 
 
-def init(cpu):
+def init(cpu, **solver_options):
     ti.init(
         arch=ti.cpu if cpu else ti.cuda,
         offline_cache_file_path=str(Path(__file__).resolve().parent / ".cache"),
     )
-    return Solver()
+    return Solver(**solver_options)
 
 
 if __name__ == "__main__":

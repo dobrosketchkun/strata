@@ -2,7 +2,23 @@
 
 Double-click run.bat or run .\run.bat from PowerShell. The first start can take a while as Taichi compiles kernels. Use .\run.bat --cpu for the CPU backend.
 
-## Controls
+## The Sump
+
+Double-click `expedition.bat` for a separate playable mine. Run `.\expedition.bat --seed 123` for a different layout or add `--cpu` to use the CPU backend.
+
+Walk with A/D or the arrow keys. Hold W or Space to rise, S to descend, or hold the right mouse button to fly toward the pointer. Flight has unlimited fuel. Click **Hover** to stay airborne when you release the controls. Left-click to blast the first solid surface along your aim, or hold to keep digging. **Home** takes you back to the starting room with your changes intact.
+
+Point at the mine to see the material name and color below the play area. The distant machinery and scenery are background, so open space reads as Air.
+
+Try opening the water tank on the right, then cut the bridge so the water drains down the shaft. Beyond the landing, winding fissures and caverns contain sand seams, mineral pockets, broken viaducts, hanging skips, powder stores, flooded basins and pump houses. Try cutting the suspension beams above a skip or blasting a sluice beside a pool. The miner is invulnerable.
+
+Unsupported timber falls as connected rigid pieces. You can stand on fallen beams, shoot them again, or break them with hard impacts. Small splinters become loose grains. Detached pieces freeze in memory when their center leaves the active window and resume with their orientation and velocity intact when you return.
+
+The mine generates in every direction. A 6 by 7 window of 80 by 60 chunks simulates 480 by 420 pixels around the player, including a buffer beyond the 192 by 108 view. Smoke escapes at the distant outer boundary and still collects under solid ceilings. Other matter stops at that boundary. Unloaded chunks freeze and are stored in temporary files until you return. Quitting discards the expedition.
+
+Run `.\expedition.bat --check` to verify movement, flooding, streaming and generation. Use `--test` to render the opening scene and a tank breach into `.cache`.
+
+## Sandbox controls
 
 Click a scene to load it and select a suggested brush. Use the arrows, scrollbar or mouse wheel over the experiment list to browse all thirteen scenes. Select Matter or Alchemy to switch palettes. Hover over a brush to read its effect.
 

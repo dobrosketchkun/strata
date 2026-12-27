@@ -43,16 +43,18 @@ def generate(key):
 
 
 class Level:
-    def __init__(self, solver, source=generate):
+    def __init__(self, solver, source=generate, cell_dtype=bool, anchor=(0, 0)):
         self.solver = solver
         self.source = source
         self.active = set()
         self.saved = {}
         self.origin = (0, 0)
         self.p = empty()
-        self.cells = np.zeros((W, H), bool)
+        self.width, self.height = solver.width, solver.height
+        assert self.width % CW == self.height % CH == 0
+        self.cells = np.zeros((self.width, self.height), cell_dtype)
         self.overflow = False
-        self.shift((0, 0))
+        self.shift(anchor)
 
     def shift(self, anchor):
         """Move only at tick boundaries. A page has exactly one owner."""
@@ -60,7 +62,11 @@ class Level:
         origin = (ax * CW, ay * CH)
         if self.active and origin == self.origin:
             return True
-        keys = {(ax + i, ay + j) for i in range(NX) for j in range(NY)}
+        keys = {
+            (ax + i, ay + j)
+            for i in range(self.width // CW)
+            for j in range(self.height // CH)
+        }
         incoming = {
             k: self.saved[k] if k in self.saved else self.source(k)
             for k in sorted(keys - self.active)
@@ -98,7 +104,9 @@ class Level:
             self.saved.pop(k, None)
         self.p = np.concatenate(arrays)
         # A float32 translation can round the last subpixel up to W or H.
-        self.p[:, :2] = np.clip(self.p[:, :2], 0, [W - 0.0001, H - 0.0001])
+        self.p[:, :2] = np.clip(
+            self.p[:, :2], 0, [self.width - 0.0001, self.height - 0.0001]
+        )
         self.cells, self.origin, self.active = cells, origin, keys
         self.remesh()
         return True

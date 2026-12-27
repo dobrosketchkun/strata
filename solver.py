@@ -28,13 +28,15 @@ arr = ti.types.ndarray(dtype=ti.f32, ndim=2)
 
 @ti.data_oriented
 class Solver:
-    def __init__(self):
-        shape = (W // 2 + 2, H // 2 + 2)
+    def __init__(self, size=(W, H), vent_smoke=False):
+        self.width, self.height = size
+        self.vent_smoke = vent_smoke
+        shape = (self.width // 2 + 2, self.height // 2 + 2)
         self.count = ti.field(int, shape)
         self.ids = ti.field(int, (*shape, CAP))
         self.rho = ti.field(float, LIMIT)
         self.dv = ti.Vector.field(2, float, LIMIT)
-        shape = (W // TILE + 2, H // TILE + 2)
+        shape = (self.width // TILE + 2, self.height // TILE + 2)
         self.blocks = ti.field(int, shape)
         self.tiles = ti.field(int, (*shape, 40))
         self.overflow = ti.field(int, ())
@@ -57,7 +59,9 @@ class Solver:
             self.blocks[c] = 0
         for j in range(boxes.shape[0]):
             c = ti.cast(ti.floor(self.pos(boxes, j) / TILE), int) + 1
-            if (c >= 0).all() and (c < V(W // TILE + 2, H // TILE + 2)).all():
+            if (c >= 0).all() and (
+                c < V(self.width // TILE + 2, self.height // TILE + 2)
+            ).all():
                 slot = ti.atomic_add(self.blocks[c], 1)
                 if slot < 40:
                     self.tiles[c, slot] = j
@@ -268,7 +272,9 @@ class Solver:
             v = self.vel(p, i) + self.dv[i]
             v *= ti.min(1.0, 125.0 / (v.norm() + 0.001))
             x = self.pos(p, i) + v * DT
-            base = ti.cast(ti.math.clamp(x, V(0), V(W - 1, H - 1)) / TILE, int)
+            base = ti.cast(
+                ti.math.clamp(x, V(0), V(self.width - 1, self.height - 1)) / TILE, int
+            )
             for a, b in ti.ndrange(3, 3):
                 c = base + ti.Vector([a, b])
                 for k in range(ti.min(40, self.blocks[c])):
@@ -300,8 +306,11 @@ class Solver:
                         for axis in ti.static(range(2)):
                             ti.atomic_add(impulses[j, axis], -delta[axis] * scale)
             for axis in ti.static(range(2)):
-                end = ti.static((W, H)[axis]) - radius
+                end = ti.static((self.width, self.height)[axis]) - radius
                 if x[axis] < radius or x[axis] > end:
+                    if ti.static(self.vent_smoke):
+                        if m == SMOKE:
+                            p[i, 5] = 0.0
                     x[axis] = ti.math.clamp(x[axis], radius, end)
                     v[axis] = 0
                 p[i, axis], p[i, axis + 2] = x[axis], v[axis]

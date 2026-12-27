@@ -11,18 +11,221 @@ from solids import NEIGHBORS, groups, Piece, mesh, rectangle, sprite, texture, f
 T = TILE
 
 
-class World:
-    def __init__(self, solver, scene=1):
-        self.solver = solver
+class RigidBodies:
+    def init_bodies(self, width, height):
+        self.bounds = width, height
         self.space = pm.Space()
         self.space.iterations = 16
         self.space.collision_slop = 0.06
-        self.static_boxes = {}
-        self.statics = set()
         self.impacts = {}
         self.space.on_collision(1, None, begin=self.contact)
         self.geometry_dirty = True
         self.moving = {}
+        corners = [(0, 0), (width, 0), (width, height), (0, height), (0, 0)]
+        for a, b in zip(corners, corners[1:]):
+            wall = pm.Segment(self.space.static_body, a, b, 0.1)
+            wall.friction = 0.8
+            self.space.add(wall)
+
+    def add(self, points, m):
+        points = np.asarray(points)[: LIMIT - len(self.p)]
+        if not len(points):
+            return
+        new = np.zeros((len(points), 8), np.float32)
+        new[:, :2] = points + self.rng.uniform(-0.025, 0.025, points.shape)
+        new[:, :2] = np.clip(new[:, :2], 0.51, np.subtract(self.bounds, 0.51))
+        new[:, 4] = m
+        # Slot 5 holds a persistent wall-contact offset for sand, lifetime for gas.
+        if m in (SAND, SNOW) or mat.ORE <= m <= mat.SPARK:
+            new[:, 5] = self.rng.uniform(0, 0.06, len(points))
+        elif m in LIFETIMES:
+            new[:, 5] = self.rng.uniform(*LIFETIMES[m], len(points))
+        self.p = np.concatenate((self.p, new))
+
+    def detach(self, cells, stone=False, parent=None, source=None):
+        body = pm.Body()
+        origin = pm.Vec2d(*np.mean(list(cells), axis=0)) + (0.5, 0.5)
+        body.position = origin
+        if parent is not None:
+            body.position = parent.local_to_world(origin - source.origin)
+            body.angle = parent.angle
+            body.velocity = parent.velocity_at_world_point(body.position)
+            body.angular_velocity = parent.angular_velocity
+        self.space.add(body)
+        boxes = [rectangle(self.space, body, rect, origin) for rect in mesh(cells)]
+        for _, shape, _, _ in boxes:
+            if len(cells) >= 50:
+                shape.collision_type = 1
+            shape.mass = shape.area * (2.4 if stone else 0.56)
+        self.geometry_dirty = True
+        self.moving[body] = Piece(cells, stone, origin, boxes, *sprite(cells, stone))
+        return body
+
+    def contact(self, arbiter, space, data):
+        # Queue damage until the space is unlocked. Only hard, closing impacts count.
+        a, b = arbiter.bodies
+        if not any(
+            obj in self.moving and len(self.moving[obj].cells) >= 50 for obj in (a, b)
+        ):
+            return
+        points = arbiter.contact_point_set.points
+        if not points:
+            return
+        p = points[0].point_a
+        speed = (a.velocity_at_world_point(p) - b.velocity_at_world_point(p)).dot(
+            arbiter.normal
+        )
+        # Scale by available impact energy for light chips. Static terrain has infinite mass.
+        reduced_mass = 1 / (1 / a.mass + 1 / b.mass)
+        speed *= min(1.0, (reduced_mass / 28.0) ** 0.5)
+        for body in (a, b):
+            piece = self.moving.get(body)
+            if piece and len(piece.cells) >= 50 and speed > (90 if piece.stone else 98):
+                if body not in self.impacts or speed > self.impacts[body][0]:
+                    self.impacts[body] = (speed, body.world_to_local(p) + piece.origin)
+
+    def break_patch(self, cells, point, r, stone, energy, parent=None, source=None):
+        # All masks are in original material coordinates, even after repeated cuts.
+        hit, chunks, dust = fracture(cells, point, r, stone, self.rng)
+        if not hit:
+            return hit
+
+        def world(pos):
+            return parent.local_to_world(pos - source.origin) if parent else pos
+
+        center = world(point)
+
+        def kick(pos):
+            d = pos - center
+            return (
+                (d.normalized() + pm.Vec2d(0, -0.35))
+                * energy
+                * self.rng.uniform(0.55, 1.15)
+                / (1.7 if stone else 1)
+            )
+
+        for chunk in chunks:
+            if len(self.moving) >= 180 or len(chunk) < 10:
+                dust.update(chunk)
+                continue
+            body = self.detach(chunk, stone, parent, source)
+            body.velocity += kick(body.position)
+            body.angular_velocity += self.rng.uniform(-0.16, 0.16) * energy
+        if dust:
+            self.debris(dust, stone, world, kick, parent)
+        return hit
+
+    def debris(self, dust, stone, world, kick, parent):
+        if dust:
+            points = [world(pm.Vec2d(x + 0.5, y + 0.5)) for x, y in dust]
+            start = len(self.p)
+            self.add(points, 1)
+            for row, pos in zip(self.p[start:], points):
+                row[2:4] = kick(pos) + (
+                    parent.velocity_at_world_point(pos) if parent else (0, 0)
+                )
+                row[6] = 2 if stone else 1
+
+    def damage_body(self, body, point, r, energy):
+        piece = self.moving[body]
+        x, y = point - piece.corner
+        width, height = piece.image.shape[:2]
+        reach = 2.6 * r
+        if x < -reach or y < -reach or x > width + reach or y > height + reach:
+            return
+        if energy:
+            hit = self.break_patch(
+                piece.cells, point, r, piece.stone, energy, body, piece
+            )
+        else:
+            hit = {
+                k
+                for k in piece.cells
+                if (k[0] + 0.5 - point.x) ** 2 + (k[1] + 0.5 - point.y) ** 2 <= r * r
+            }
+        if hit:
+            for g in groups(piece.cells - hit):
+                if energy and len(g) < 8:
+                    self.debris(
+                        g,
+                        piece.stone,
+                        lambda pos: body.local_to_world(pos - piece.origin),
+                        lambda pos: pm.Vec2d(0, 0),
+                        body,
+                    )
+                else:
+                    self.detach(g, piece.stone, body, piece)
+            self.space.remove(*body.shapes, body)
+            del self.moving[body]
+            self.geometry_dirty = True
+
+    def collision_boxes(self):
+        # Reuse box layout between edits. Transform every box of a body in one batch.
+        if self.geometry_dirty:
+            rows = []
+            owners = []
+            self.bodies = list(self.moving)
+            for index, piece in enumerate(self.moving.values()):
+                for pos, _, a, b in piece.boxes:
+                    rows.append((*pos, 0, 0, 1, 0, a, b))
+                    owners.append(index)
+            self.owners = np.array(owners, dtype=np.int32)
+            self.boxes = np.concatenate(
+                [
+                    np.asarray(data, np.float32).reshape(-1, 8)
+                    for data in (self.fixed, rows)
+                ]
+            )
+            if not len(self.boxes):
+                self.boxes = np.array([(-50, -50, 0, 0, 1, 0, 1, 1)], np.float32)
+            self.offsets = self.boxes[len(self.fixed) :, :2].copy()
+            self.geometry_dirty = False
+        if self.bodies:
+            state = np.array(
+                [
+                    (*b.position, *b.velocity, *b.rotation_vector, b.angular_velocity)
+                    for b in self.bodies
+                ],
+                np.float32,
+            )
+            x, y, vx, vy, c, s, w = state[self.owners].T
+            a, b = self.offsets.T
+            dx, dy = c * a - s * b, s * a + c * b
+            boxes = self.boxes[len(self.fixed) :]
+            boxes[:, 0], boxes[:, 1] = x + dx, y + dy
+            boxes[:, 2], boxes[:, 3] = vx - w * dy, vy + w * dx
+            boxes[:, 4], boxes[:, 5] = c, s
+        return self.boxes
+
+    def transfer_impulses(self, boxes, impulse):
+        if self.bodies:
+            dynamic = impulse[len(self.fixed) :]
+            for i in np.flatnonzero(dynamic.any(axis=1)):
+                body = self.bodies[self.owners[i]]
+                body.apply_impulse_at_world_point(
+                    tuple(dynamic[i]), tuple(boxes[len(self.fixed) + i, :2])
+                )
+
+    def step_bodies(self):
+        for body in self.moving:
+            if body.velocity.length > 100:
+                body.velocity = body.velocity.normalized() * 100
+            body.angular_velocity = max(-8, min(8, body.angular_velocity))
+        for _ in range(3):
+            self.space.step(DT)
+
+        for body, (speed, point) in self.impacts.items():
+            if body in self.moving:
+                self.damage_body(body, point, min(8, speed * 0.05), speed * 0.23)
+        self.impacts.clear()
+
+
+class World(RigidBodies):
+    def __init__(self, solver, scene=1):
+        self.init_bodies(W, H)
+        self.solver = solver
+        self.static_boxes = {}
+        self.statics = set()
         self.wood, self.rock, self.inert = set(), set(), set()
         self.params = [96.0, 850.0, 10.0, 0.85, 0.0, 0.0]
         self.overflow = False
@@ -30,11 +233,6 @@ class World:
         self.heat = np.zeros((W // 4, H // 4), np.float32)
         self.p = np.empty((0, 8), np.float32)
         self.rng = np.random.default_rng(7)
-        corners = [(0, 0), (W, 0), (W, H), (0, H), (0, 0)]
-        for a, b in zip(corners, corners[1:]):
-            wall = pm.Segment(self.space.static_body, a, b, 0.1)
-            wall.friction = 0.8
-            self.space.add(wall)
 
         def rect(dest, x, y, w, h):
             dest.update(
@@ -145,40 +343,6 @@ class World:
         points = np.mgrid[x : x + w : 1.08, y : y + h : 1.08].reshape(2, -1).T
         self.add(points, m)
 
-    def add(self, points, m):
-        points = np.asarray(points)[: LIMIT - len(self.p)]
-        if not len(points):
-            return
-        new = np.zeros((len(points), 8), np.float32)
-        new[:, :2] = points + self.rng.uniform(-0.025, 0.025, points.shape)
-        new[:, :2] = np.clip(new[:, :2], 0.51, [W - 0.51, H - 0.51])
-        new[:, 4] = m
-        # Slot 5 holds a persistent wall-contact offset for sand, lifetime for gas.
-        if m in (SAND, SNOW) or mat.ORE <= m <= mat.SPARK:
-            new[:, 5] = self.rng.uniform(0, 0.06, len(points))
-        elif m in LIFETIMES:
-            new[:, 5] = self.rng.uniform(*LIFETIMES[m], len(points))
-        self.p = np.concatenate((self.p, new))
-
-    def detach(self, cells, stone=False, parent=None, source=None):
-        body = pm.Body()
-        origin = pm.Vec2d(*np.mean(list(cells), axis=0)) + (0.5, 0.5)
-        body.position = origin
-        if parent is not None:
-            body.position = parent.local_to_world(origin - source.origin)
-            body.angle = parent.angle
-            body.velocity = parent.velocity_at_world_point(body.position)
-            body.angular_velocity = parent.angular_velocity
-        self.space.add(body)
-        boxes = [rectangle(self.space, body, rect, origin) for rect in mesh(cells)]
-        for _, shape, _, _ in boxes:
-            if len(cells) >= 50:
-                shape.collision_type = 1
-            shape.mass = shape.area * (2.4 if stone else 0.56)
-        self.geometry_dirty = True
-        self.moving[body] = Piece(cells, stone, origin, boxes, *sprite(cells, stone))
-        return body
-
     def rebuild(self, release=True):
         if release:
             supports = self.rock | self.inert
@@ -216,104 +380,6 @@ class World:
             self.colors.insert(
                 0, ((x, y), np.where(stripe, [63, 118, 129], [100, 177, 181]))
             )
-
-    def contact(self, arbiter, space, data):
-        # Queue damage until the space is unlocked. Only hard, closing impacts count.
-        a, b = arbiter.bodies
-        if not any(
-            obj in self.moving and len(self.moving[obj].cells) >= 50 for obj in (a, b)
-        ):
-            return
-        points = arbiter.contact_point_set.points
-        if not points:
-            return
-        p = points[0].point_a
-        speed = (a.velocity_at_world_point(p) - b.velocity_at_world_point(p)).dot(
-            arbiter.normal
-        )
-        # Scale by available impact energy for light chips. Static terrain has infinite mass.
-        reduced_mass = 1 / (1 / a.mass + 1 / b.mass)
-        speed *= min(1.0, (reduced_mass / 28.0) ** 0.5)
-        for body in (a, b):
-            piece = self.moving.get(body)
-            if piece and len(piece.cells) >= 50 and speed > (90 if piece.stone else 98):
-                if body not in self.impacts or speed > self.impacts[body][0]:
-                    self.impacts[body] = (speed, body.world_to_local(p) + piece.origin)
-
-    def break_patch(self, cells, point, r, stone, energy, parent=None, source=None):
-        # All masks are in original material coordinates, even after repeated cuts.
-        hit, chunks, dust = fracture(cells, point, r, stone, self.rng)
-        if not hit:
-            return hit
-
-        def world(pos):
-            return parent.local_to_world(pos - source.origin) if parent else pos
-
-        center = world(point)
-
-        def kick(pos):
-            d = pos - center
-            return (
-                (d.normalized() + pm.Vec2d(0, -0.35))
-                * energy
-                * self.rng.uniform(0.55, 1.15)
-                / (1.7 if stone else 1)
-            )
-
-        for chunk in chunks:
-            if len(self.moving) >= 180 or len(chunk) < 10:
-                dust.update(chunk)
-                continue
-            body = self.detach(chunk, stone, parent, source)
-            body.velocity += kick(body.position)
-            body.angular_velocity += self.rng.uniform(-0.16, 0.16) * energy
-        if dust:
-            self.debris(dust, stone, world, kick, parent)
-        return hit
-
-    def debris(self, dust, stone, world, kick, parent):
-        if dust:
-            points = [world(pm.Vec2d(x + 0.5, y + 0.5)) for x, y in dust]
-            start = len(self.p)
-            self.add(points, 1)
-            for row, pos in zip(self.p[start:], points):
-                row[2:4] = kick(pos) + (
-                    parent.velocity_at_world_point(pos) if parent else (0, 0)
-                )
-                row[6] = 2 if stone else 1
-
-    def damage_body(self, body, point, r, energy):
-        piece = self.moving[body]
-        x, y = point - piece.corner
-        width, height = piece.image.shape[:2]
-        reach = 2.6 * r
-        if x < -reach or y < -reach or x > width + reach or y > height + reach:
-            return
-        if energy:
-            hit = self.break_patch(
-                piece.cells, point, r, piece.stone, energy, body, piece
-            )
-        else:
-            hit = {
-                k
-                for k in piece.cells
-                if (k[0] + 0.5 - point.x) ** 2 + (k[1] + 0.5 - point.y) ** 2 <= r * r
-            }
-        if hit:
-            for g in groups(piece.cells - hit):
-                if energy and len(g) < 8:
-                    self.debris(
-                        g,
-                        piece.stone,
-                        lambda pos: body.local_to_world(pos - piece.origin),
-                        lambda pos: pm.Vec2d(0, 0),
-                        body,
-                    )
-                else:
-                    self.detach(g, piece.stone, body, piece)
-            self.space.remove(*body.shapes, body)
-            del self.moving[body]
-            self.geometry_dirty = True
 
     def cut(self, point, r, blast=False, wood_only=False, chisel=False, corrode=False):
         point = pm.Vec2d(*point)
@@ -436,37 +502,6 @@ class World:
             self.cut(point, 2.2, wood_only=True)
             self.add([point + (dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)], FIRE)
 
-    def collision_boxes(self):
-        # Reuse box layout between edits. Transform every box of a body in one batch.
-        if self.geometry_dirty:
-            rows = self.fixed.copy()
-            owners = []
-            self.bodies = list(self.moving)
-            for index, piece in enumerate(self.moving.values()):
-                for pos, _, a, b in piece.boxes:
-                    rows.append((*pos, 0, 0, 1, 0, a, b))
-                    owners.append(index)
-            self.owners = np.array(owners, dtype=np.int32)
-            self.boxes = np.array(rows or [(-50, -50, 0, 0, 1, 0, 1, 1)], np.float32)
-            self.offsets = self.boxes[len(self.fixed) :, :2].copy()
-            self.geometry_dirty = False
-        if self.bodies:
-            state = np.array(
-                [
-                    (*b.position, *b.velocity, *b.rotation_vector, b.angular_velocity)
-                    for b in self.bodies
-                ],
-                np.float32,
-            )
-            x, y, vx, vy, c, s, w = state[self.owners].T
-            a, b = self.offsets.T
-            dx, dy = c * a - s * b, s * a + c * b
-            boxes = self.boxes[len(self.fixed) :]
-            boxes[:, 0], boxes[:, 1] = x + dx, y + dy
-            boxes[:, 2], boxes[:, 3] = vx - w * dy, vy + w * dx
-            boxes[:, 4], boxes[:, 5] = c, s
-        return self.boxes
-
     def alchemy(self, boxes):
         s = self.solver
         s.react(self.p, boxes, self.frame // 4)
@@ -515,13 +550,7 @@ class World:
             s = self.solver
             s.advance(self.p, boxes, impulse, *self.params)
             self.overflow = bool(s.overflow[None])
-            if self.bodies:
-                dynamic = impulse[len(self.fixed) :]
-                for i in np.flatnonzero(dynamic.any(axis=1)):
-                    body = self.bodies[self.owners[i]]
-                    body.apply_impulse_at_world_point(
-                        tuple(dynamic[i]), tuple(boxes[len(self.fixed) + i, :2])
-                    )
+            self.transfer_impulses(boxes, impulse)
             if self.frame % 4 == 0 and (self.p[:, 4] >= mat.ORE).any():
                 self.alchemy(boxes)
             expired = (self.p[:, 4] == SMOKE) & (self.p[:, 5] <= 0)
@@ -529,14 +558,4 @@ class World:
                 self.p = self.p[~expired]
         if self.frame % 12 == 0:
             self.combustion()
-        for body in self.moving:
-            if body.velocity.length > 100:
-                body.velocity = body.velocity.normalized() * 100
-            body.angular_velocity = max(-8, min(8, body.angular_velocity))
-        for _ in range(3):
-            self.space.step(DT)
-
-        for body, (speed, point) in self.impacts.items():
-            if body in self.moving:
-                self.damage_body(body, point, min(8, speed * 0.05), speed * 0.23)
-        self.impacts.clear()
+        self.step_bodies()
