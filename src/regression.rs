@@ -1,0 +1,365 @@
+use crate::{
+    checks::run,
+    fluid::{Kind::*, Particle},
+    mine::*,
+    scenes::scene,
+    solids::{Piece, Pose},
+    world::{Tool::*, World},
+    *,
+};
+fn total(w: &World) -> usize {
+    w.cells.iter().filter(|&&c| c != AIR).count()
+        + w.p.len()
+        + w.rigid.parts.values().map(|b| b.cells.len()).sum::<usize>()
+}
+#[test]
+fn unsupported_and_wall_slide() {
+    let mut w = scene(4);
+    for i in 0..4 {
+        w.p.push(Particle::new(
+            v(50., 50.) + xy((i / 2, i % 2)) * 1.077,
+            Sand,
+            0.,
+        ))
+    }
+    run(&mut w, 30);
+    assert!(w.p.iter().all(|q| q.p.y > 60.));
+    w.p.clear();
+    for x in [99, 120] {
+        w.rect(x, 0, 1, 180, ROCK)
+    }
+    w.rebuild();
+    for x in [100.51, 119.49, 110.] {
+        w.p.push(Particle::new(v(x, 22.), Sand, 0.))
+    }
+    run(&mut w, 60);
+    assert!(w.p.iter().all(|q| (q.p.y - w.p[2].p.y).abs() < 0.01));
+    w.p.clear();
+    for x in [100.3, 119.7] {
+        for i in 0..50 {
+            w.add(v(x, 115. + i as f32 * 1.1), Sand)
+        }
+    }
+    run(&mut w, 180);
+    assert!(w.p.iter().all(|q| q.p.y > 160.))
+}
+#[test]
+fn fracture_conserves_material() {
+    for (stone, p) in [(false, v(50., 100.)), (true, v(30., 160.))] {
+        let mut w = scene(1);
+        let count = total(&w);
+        w.cut(p, 9., Blast);
+        assert_eq!(total(&w), count);
+        assert!(w.rigid.parts.values().any(|piece| piece.stone == stone));
+        assert!(w.p.iter().any(|q| q.tag == if stone { 2 } else { 1 }));
+        run(&mut w, 35)
+    }
+    let mut w = scene(4);
+    w.rect(0, 100, 40, 5, ROCK);
+    w.rebuild();
+    w.cut(v(20., 102.), 7., Chisel);
+    assert_eq!(total(&w), 200);
+    assert!(w
+        .rigid
+        .parts
+        .values()
+        .any(|b| b.stone && b.cells.contains(&(39, 102))))
+}
+#[test]
+fn repeated_rotated_cuts() {
+    let mut w = scene(1);
+    w.cut(v(50., 100.), 9., Erase);
+    assert!(w.rigid.parts.is_empty());
+    w.cut(v(270., 100.), 9., Erase);
+    assert_eq!(w.rigid.parts.len(), 1);
+    run(&mut w, 15);
+    let h = *w.rigid.parts.keys().next().unwrap();
+    let mut s = w.rigid.pose(h);
+    s.angle = 0.15;
+    let body = w.rigid.remove(h);
+    let o = body.origin;
+    w.rigid.insert(body, s);
+    w.cut(s.pos + s.rotate(center((162, 62)) - o), 11., Erase);
+    assert_eq!(w.rigid.parts.len(), 2);
+    for (&h, b) in &w.rigid.parts {
+        let t = w.rigid.pose(h);
+        for &c in &b.cells {
+            assert!(
+                (s.pos + s.rotate(center(c) - o)).distance(t.pos + t.rotate(center(c) - b.origin))
+                    < 0.001
+            )
+        }
+    }
+}
+#[test]
+fn impact() {
+    let mut w = scene(4);
+    let b = Piece::new(
+        (20..60)
+            .flat_map(|x| (100..108).map(move |y| (x, y)))
+            .collect(),
+        false,
+    );
+    let s = Pose {
+        pos: b.origin,
+        vel: v(0., 90.),
+        ..Default::default()
+    };
+    let h = w.rigid.insert(b, s);
+    run(&mut w, 55);
+    assert!(!w.rigid.parts.contains_key(&h) && !w.p.is_empty());
+    assert_eq!(total(&w), 320)
+}
+#[test]
+fn thermal() {
+    let mut w = scene(4);
+    w.params[0] = 0.;
+    for (i, (a, b)) in [
+        (Oil, Fire),
+        (Water, Fire),
+        (Gas, Fire),
+        (Lava, Water),
+        (Lava, Snow),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = v(40. + i as f32 * 50., 70.);
+        w.add(p, a);
+        w.add(p + V::X, b)
+    }
+    let before: Vec<_> = w.p.iter().map(|q| q.kind).collect();
+    run(&mut w, 1);
+    assert!(w.p.iter().map(|q| q.kind).eq(before));
+    run(&mut w, 29);
+    assert_eq!(
+        (w.p[0].kind, w.p[3].kind, w.p[4].kind, w.p[7].kind),
+        (Burning, Smoke, Fire, Steam)
+    );
+    assert!(matches!(w.p[9].kind, Water | Steam));
+    let mut w = scene(4);
+    w.rect(60, 110, 5, 70, WOOD);
+    w.rebuild();
+    w.fill(52, 160, 8, 15, Lava);
+    run(&mut w, 30);
+    assert_eq!(w.cells.iter().filter(|&&m| m == WOOD).count(), 350);
+    run(&mut w, 100);
+    assert!(w.cells.iter().filter(|&&m| m == WOOD).count() < 350)
+}
+#[test]
+fn gas_retention() {
+    let mut w = scene(4);
+    w.rect(0, 50, 320, 1, ROCK);
+    w.rebuild();
+    w.add(v(100., 95.), Smoke);
+    w.add(v(210., 100.), Steam);
+    w.add(v(150., 100.), Gas);
+    run(&mut w, 360);
+    assert!(w.p[0].kind == Smoke && w.p[0].life > 15. && (51.0..53.).contains(&w.p[0].p.y));
+    assert!(w.p[1].kind == Steam && w.p[2].kind == Gas && w.p[2].p.y < 62.);
+    w.p[1].life = 0.01;
+    run(&mut w, 1);
+    assert_eq!(w.p[1].kind, Water)
+}
+#[test]
+fn smoke_in_flight() {
+    let mut g = Mine::new(37);
+    g.world.cells.fill(0);
+    g.world.p.clear();
+    g.world.rect(80, 18, 35, 3, WOOD);
+    g.world.rebuild();
+    g.hover = true;
+    for i in 0..12 {
+        g.world.add(v(205. + 3. * i as f32, 132.), Smoke)
+    }
+    g.world.add(v(97., 22.), Smoke);
+    g.world.add(v(140., 0.6), Smoke);
+    for q in &mut g.world.p {
+        q.vel.y = -14.;
+        q.life = 30.
+    }
+    for _ in 0..90 {
+        g.advance(Input::default())
+    }
+    assert_eq!(g.world.p.len(), 13);
+    assert!((21.0..24.).contains(&g.world.p[12].p.y));
+    assert!(g.world.p[..12].iter().all(|q| q.p.y + g.origin.y < -3.));
+    for _ in 0..165 {
+        g.advance(Input {
+            lift: true,
+            ..Default::default()
+        })
+    }
+    assert!(g.origin.y < -120.);
+    assert_eq!(
+        g.world
+            .p
+            .iter()
+            .filter(|q| q.kind == Smoke && (q.p.y + g.origin.y) < -35.)
+            .count(),
+        13
+    )
+}
+#[test]
+fn streaming_beam() {
+    let mut g = Mine::new(37);
+    g.world.cells.fill(0);
+    g.world.p.clear();
+    g.world.rect(0, 225, 480, 5, ROCK);
+    g.world.rect(245, 130, 15, 13, ROCK);
+    g.world.rect(250, 143, 3, 42, WOOD);
+    g.world.rect(245, 185, 50, 4, WOOD);
+    g.world.rebuild();
+    g.world.cut(v(251., 163.), 10., Blast);
+    let beam = |g: &Mine| {
+        *g.world
+            .rigid
+            .parts
+            .iter()
+            .max_by_key(|(_, b)| b.cells.len())
+            .unwrap()
+            .0
+    };
+    let h = beam(&g);
+    let mut state = g.world.rigid.pose(h);
+    let piece = g.world.rigid.remove(h);
+    assert!(piece.cells.len() >= 200);
+    state.spin = 0.35;
+    g.world.rigid.insert(piece, state);
+    g.hover = true;
+    for _ in 0..15 {
+        g.advance(Input::default())
+    }
+    let before = g.world.rigid.pose(beam(&g));
+    assert!(before.vel.y > 0. && before.angle.abs() > 0.001);
+    assert!(g.shift((0, -2)) && g.shift((90, 50)) && g.shift(HOME));
+    let h = beam(&g);
+    let after = g.world.rigid.pose(h);
+    assert!(
+        before.pos.distance(after.pos) < 0.001
+            && (before.angle - after.angle).abs() < 1e-6
+            && before.vel.distance(after.vel) < 1e-5
+            && (before.spin - after.spin).abs() < 1e-6,
+        "before {before:?} after {after:?}"
+    );
+    for _ in 0..100 {
+        g.advance(Input::default());
+    }
+    let h = beam(&g);
+    assert!(g.world.rigid.parts[&h].cells.len() >= 200);
+    let s = g.world.rigid.pose(h);
+    assert!((205.0..225.).contains(&s.pos.y));
+    let mut c = view::Canvas::new(VIEW);
+    view::mine_frame(&g, &mut c, &view::Canvas::background(37), g.pos + V::X);
+    let pixel = s.pos + s.rotate(v(270.5, 187.5) - g.world.rigid.parts[&h].origin) + g.origin
+        - g.viewport();
+    assert_eq!(c.inspect(cell(pixel)).0, "Timber");
+    g.pos = s.pos + g.origin - v(0., 20.);
+    g.hover = false;
+    for _ in 0..55 {
+        g.advance(Input::default())
+    }
+    assert!(
+        g.grounded && g.pos.y - g.origin.y < 224.,
+        "player {:?} grounded {} beam {:?}",
+        g.pos - g.origin,
+        g.grounded,
+        g.world.rigid.pose(h)
+    );
+    g.shoot(s.pos + g.origin + v(0., 12.));
+    assert!(!g.world.rigid.parts.contains_key(&h));
+    assert!(g.world.rigid.parts[&beam(&g)].cells.len() > 30)
+}
+#[test]
+#[ignore = "30 simulated minutes"]
+fn soak() {
+    let mut w = scene(4);
+    w.rect(114, 32, 8, 138, ROCK);
+    w.rect(198, 32, 8, 138, ROCK);
+    w.rect(114, 162, 92, 8, ROCK);
+    w.rebuild();
+    let outline = w.cells.clone();
+    w.fill(124, 130, 72, 30, Sand);
+    run(&mut w, 90);
+    w.fill(124, 40, 72, 85, Water);
+    run(&mut w, 3600);
+    let second = w.p.len();
+    w.fill(136, 7, 48, 24, Sand);
+    for minute in 1..=30 {
+        run(&mut w, 3600);
+        let grains = &w.p[second..];
+        assert!(
+            outline == w.cells
+                && grains.iter().all(|q| q.p.y > 100.)
+                && grains.iter().filter(|q| q.p.y > 120.).count() > grains.len() / 2
+        );
+        println!("Minute {minute} passed")
+    }
+}
+#[test]
+fn inspection_and_seeded_reload() {
+    let mut g = Mine::new(37);
+    let mut canvas = view::Canvas::new(VIEW);
+    let bg = view::Canvas::background(37);
+    let target = v(220., 81.);
+    view::mine_frame(&g, &mut canvas, &bg, target);
+    for (c, name) in [
+        ((210, 89), "Timber"),
+        ((218, 80), "Water"),
+        ((99, 64), "Sand"),
+        ((144, 87), "Miner"),
+        ((144, 96), "Stone"),
+        ((144, 77), "Air"),
+    ] {
+        assert_eq!(canvas.inspect(cell(xy(c) - g.viewport())).0, name);
+    }
+    g.shoot(target);
+    for _ in 0..120 {
+        g.advance(Input::default());
+    }
+    view::mine_frame(&g, &mut canvas, &bg, target);
+    assert!(g.world.p.iter().any(|q| {
+        let pos = q.p + g.origin;
+        let screen = pos - g.viewport();
+        q.kind == Water
+            && pos.x > 162.
+            && pos.x < 208.
+            && pos.y > 70.
+            && point_in(screen, xy(VIEW))
+            && canvas.inspect(cell(screen)).0 == "Water"
+    }));
+    for k in [(-541, 234), (14003, -900)] {
+        let a = terrain::generate(37, k);
+        let b = terrain::generate(37, k);
+        assert!(a.cells == b.cells && a.p.len() == b.p.len());
+        assert!(a
+            .p
+            .iter()
+            .zip(b.p)
+            .all(|(a, b)| a.kind == b.kind && a.p == b.p && a.life == b.life))
+    }
+}
+
+#[test]
+fn atomic_capacity_refusal() {
+    let mut g = Mine::new(37);
+    let retained = Particle::new(v(230., 190.), Water, 0.);
+    g.world.p.resize(crate::fluid::LIMIT, retained);
+    let before = g.world.cells.clone();
+    let old = g.origin;
+    let refused = [(0, -2), (-2, -2), (-1, -1), (-1, -3)]
+        .into_iter()
+        .find(|&(i, j)| {
+            (i..i + 6).any(|x| {
+                (j..j + 7).any(|y| {
+                    (!(HOME.0..HOME.0 + 6).contains(&x) || !(HOME.1..HOME.1 + 7).contains(&y))
+                        && !terrain::generate(37, (x, y)).p.is_empty()
+                })
+            })
+        })
+        .unwrap();
+    assert!(!g.shift(refused));
+    assert_eq!(g.origin, old);
+    assert_eq!(g.world.p.len(), crate::fluid::LIMIT);
+    assert!(g.world.cells == before);
+}

@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-".venv\Scripts\python.exe" main.py %*
+cargo run --locked --release --bin main -- %*
 if errorlevel 1 pause

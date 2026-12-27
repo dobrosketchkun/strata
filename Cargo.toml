@@ -1,0 +1,16 @@
+[package]
+name = "strata"
+version = "0.1.0"
+edition = "2021"
+default-run = "main"
+
+[dependencies]
+macroquad = "0.4"
+rapier2d = "0.22"
+rayon = "1.11"
+fastrand = "2"
+tempfile = "3"
+lz4_flex = "0.11"
+
+[profile.release]
+debug = 1
