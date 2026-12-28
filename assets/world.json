@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "default": "classic",
+  "ground": -520,
+  "deep_start": 260,
+  "layouts": {
+    "classic": ["Rime","Bloom","Caldera"],
+    "amber": ["Amber","Rime","Bloom","Caldera"]
+  },
+  "biomes": {
+    "Pines": {
+      "style": "Pines",
+      "name": "Pine Ridge",
+      "guide": "Open sky, resin pines and the mine entrance",
+      "scale": [90,62],
+      "opening": 0.095,
+      "pocket_threshold": 0.72,
+      "ore_width": 0.14,
+      "deposits": ["Resin","Water","Glow","Mud"],
+      "pockets": ["Resin","Water","Glow","Mud","Resin","Water"],
+      "structures": ["pool","terraces","bridge","hoist","dam","tower"],
+      "props": ["crate","keg","weight"],
+      "encounters": []
+    },
+    "Sump": {
+      "style": "Sump",
+      "name": "The Sump",
+      "guide": "Timber bridges, powder stores and the reservoir",
+      "scale": [90,62],
+      "opening": 0.095,
+      "pocket_threshold": 0.72,
+      "ore_width": 0.14,
+      "deposits": ["Sand","Oil","Ore","Water","Spark","Gas","Gold"],
+      "structures": ["pool","terraces","bridge","hoist","dam","tower"],
+      "props": ["crate","keg","weight"],
+      "encounters": [
+        ["Tick",-50,-2],
+        ["Wing",-48,-55],
+        ["Eye",77,-48],
+        ["Ox",133,-6],
+        ["Spitter",190,-4]
+      ],
+      "pockets": ["Sand"]
+    },
+    "Rime": {
+      "style": "Rime",
+      "name": "Rime Caves",
+      "guide": "Icicles, snow shelves and salt springs",
+      "height": 380,
+      "scale": [112,32],
+      "opening": 0.095,
+      "pocket_threshold": 0.72,
+      "ore_width": 0.14,
+      "deposits": ["Snow","Frost","Brine","Salt","Water","Float"],
+      "structures": ["pool","grotto","bridge","hoist","dam","grotto"],
+      "props": ["crate","keg","weight"],
+      "encounters": [
+        ["Wisp",93,-35]
+      ]
+    },
+    "Bloom": {
+      "style": "Bloom",
+      "name": "Bloom Vaults",
+      "guide": "Giant fungi, spore beds and pools of gel",
+      "height": 380,
+      "scale": [92,95],
+      "opening": 0.17,
+      "pocket_threshold": 0.72,
+      "ore_width": 0.14,
+      "deposits": ["Spore","Gel","Elixir","Etch","Glow","Mud","Resin"],
+      "pockets": ["Spore","Gel","Elixir","Etch","Glow","Mud"],
+      "structures": ["pool","grotto","bridge","hoist","dam","grotto"],
+      "props": ["crate","keg","weight"],
+      "encounters": [
+        ["Puff",-79,-20]
+      ]
+    },
+    "Caldera": {
+      "style": "Caldera",
+      "name": "Caldera",
+      "guide": "Basalt pillars, hot vents and molten rock",
+      "height": 380,
+      "scale": [36,110],
+      "opening": 0.095,
+      "pocket_threshold": 0.72,
+      "ore_width": 0.14,
+      "deposits": ["Ash","Lava","Ore","Gold","Gas","Oil","Spark"],
+      "pockets": ["Ash","Lava","Ore","Gold","Gas","Oil"],
+      "structures": ["pool","grotto","bridge","hoist","dam","grotto"],
+      "props": ["crate","keg","weight"],
+      "encounters": [
+        ["Drake",107,-46]
+      ]
+    },
+    "Amber": {
+      "style": "Sump",
+      "name": "Amber Refinery",
+      "icon": [28,8,8,20,42,65,127],
+      "guide": "Break the resin still and tap the gold separator",
+      "height": 440,
+      "scale": [135,43],
+      "opening": 0.14,
+      "pocket_threshold": 0.76,
+      "ore_width": 0.29,
+      "deposits": ["Resin","Glow","Gold","Oil","Ash"],
+      "structures": ["still","bridge","separator","hoist","terraces"],
+      "props": ["keg","crate","keg","weight"],
+      "encounters": [
+        ["Eye",108,-71],
+        ["Wing",-107,-38]
+      ],
+      "rock": "594031",
+      "rim": "ffc568",
+      "creatures": ["Eye","Eye","Wing","Ox","Spitter"],
+      "landmarks": [
+        ["still",-85,-22],
+        ["separator",100,-22]
+      ]
+    }
+  },
+  "structures": {
+    "separator": [
+      {"paint":"air","at":[-47,-39],"size":[94,62]},
+      {"paint":"rock","at":[-46,22],"size":[93,13]},
+      {"paint":"wood","at":[-42,3],"size":[4,19]},
+      {"paint":"wood","at":[-12,3],"size":[4,19]},
+      {"paint":"wood","at":[7,3],"size":[4,19]},
+      {"paint":"wood","at":[36,3],"size":[4,19]},
+      {"paint":"wood","at":[-45,3],"size":[89,4]},
+      {"paint":"wood","at":[-39,-13],"size":[29,16]},
+      {"paint":"Oil","at":[-36,-10],"size":[23,13]},
+      {"paint":"wood","at":[-10,-28],"size":[4,31]},
+      {"paint":"wood","at":[-14,-28],"size":[53,3]},
+      {"paint":"wood","at":[0,-24],"size":[37,20]},
+      {"paint":"Gold","at":[3,-21],"size":[31,14]},
+      {"paint":"wood","at":[16,-6],"size":[5,8]},
+      {"paint":"wood","at":[31,-4],"size":[3,8]},
+      {"paint":"wood","at":[12,-34],"size":[14,6]},
+      {"paint":"lamp","at":[17,-33],"size":[4,4]},
+      {"paint":"lamp","at":[-38,-16],"size":[4,3]},
+      {"paint":"lamp","at":[-12,-31],"size":[4,3]},
+      {"paint":"wood","at":[39,-32],"size":[3,36]},
+      {"paint":"wood","at":[39,-34],"size":[6,2]},
+      {"paint":"lamp","at":[40,-37],"size":[4,3]},
+      {"paint":"wood","at":[-4,-24],"size":[4,4]},
+      {"paint":"wood","at":[-1,-21],"size":[4,4]},
+      {"paint":"wood","at":[2,-18],"size":[4,4]},
+      {"paint":"wood","at":[5,-15],"size":[4,4]},
+      {"paint":"wood","at":[8,-12],"size":[4,4]},
+      {"paint":"wood","at":[11,-9],"size":[4,4]},
+      {"paint":"wood","at":[-22,-15],"size":[4,4]},
+      {"paint":"wood","at":[-20,-17],"size":[4,4]},
+      {"paint":"wood","at":[-18,-19],"size":[4,4]},
+      {"paint":"wood","at":[-16,-21],"size":[4,4]},
+      {"paint":"wood","at":[-14,-23],"size":[4,4]},
+      {"paint":"wood","at":[-12,-25],"size":[4,4]},
+      {"paint":"wood","at":[13,7],"size":[4,3]},
+      {"paint":"wood","at":[16,9],"size":[4,3]},
+      {"paint":"wood","at":[19,11],"size":[4,3]},
+      {"paint":"wood","at":[22,13],"size":[4,3]},
+      {"paint":"wood","at":[25,15],"size":[4,3]},
+      {"paint":"wood","at":[28,17],"size":[4,3]},
+      {"paint":"wood","at":[31,19],"size":[4,3]},
+      {"paint":"lamp","at":[-22,8],"size":[4,4]}
+    ],
+    "still": [
+      {"paint":"air","at":[-46,-38],"size":[93,61]},
+      {"paint":"rock","at":[-44,22],"size":[89,17]},
+      {"paint":"wood","at":[-34,-29],"size":[4,51]},
+      {"paint":"wood","at":[-36,14],"size":[8,8]},
+      {"paint":"lamp","at":[-34,-33],"size":[4,4]},
+      {"paint":"wood","at":[31,-29],"size":[4,51]},
+      {"paint":"wood","at":[29,14],"size":[8,8]},
+      {"paint":"lamp","at":[31,-33],"size":[4,4]},
+      {"paint":"wood","at":[-39,-29],"size":[79,3]},
+      {"paint":"wood","at":[-32,-32],"size":[14,4]},
+      {"paint":"wood","at":[-19,-35],"size":[14,4]},
+      {"paint":"wood","at":[-6,-38],"size":[14,4]},
+      {"paint":"wood","at":[7,-35],"size":[14,4]},
+      {"paint":"wood","at":[20,-32],"size":[14,4]},
+      {"paint":"wood","at":[-18,-24],"size":[37,32]},
+      {"paint":"Resin","at":[-15,-21],"size":[31,26]},
+      {"paint":"Glow","at":[-14,-20],"size":[29,3]},
+      {"paint":"wood","at":[-4,8],"size":[9,5]},
+      {"paint":"lamp","at":[-1,10],"size":[3,3]},
+      {"paint":"wood","at":[-12,19],"size":[25,3]},
+      {"paint":"wood","at":[-28,-26],"size":[2,14]},
+      {"paint":"lamp","at":[-29,-12],"size":[4,4]},
+      {"paint":"wood","at":[26,-26],"size":[2,14]},
+      {"paint":"lamp","at":[25,-12],"size":[4,4]}
+    ]
+  }
+}

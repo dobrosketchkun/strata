@@ -4,7 +4,7 @@ use crate::{
     *,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub enum Region {
     Pines,
     Sump,
@@ -14,80 +14,48 @@ pub enum Region {
 }
 use Region::*;
 pub const REGIONS: [Region; 5] = [Pines, Sump, Rime, Bloom, Caldera];
-pub const GROUND: i32 = -520;
 impl Region {
+    /// Visual and landmark style. Several authored biomes can share one style.
     pub fn at(y: i32) -> Self {
-        if y < GROUND + 75 {
-            return Pines;
-        }
-        if y < 260 {
-            return Sump;
-        }
-        match (y - 260).rem_euclid(1140) / 380 {
-            0 => Rime,
-            1 => Bloom,
-            _ => Caldera,
-        }
+        worldgen::active().at(y).style
     }
     pub fn site(self) -> V {
-        v(
-            144.,
-            match self {
-                Pines => GROUND as f32,
-                Sump => 96.,
-                Rime => 460.,
-                Bloom => 840.,
-                Caldera => 1220.,
-            },
-        )
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Pines => "Pine Ridge",
-            Sump => "The Sump",
-            Rime => "Rime Caves",
-            Bloom => "Bloom Vaults",
-            Caldera => "Caldera",
-        }
-    }
-    pub fn guide(self) -> &'static str {
-        match self {
-            Pines => "Open sky, resin pines and the mine entrance",
-            Sump => "Timber bridges, powder stores and the reservoir",
-            Rime => "Icicles, snow shelves and salt springs",
-            Bloom => "Giant fungi, spore beds and pools of gel",
-            Caldera => "Basalt pillars, hot vents and molten rock",
-        }
+        worldgen::active()
+            .style(self)
+            .map_or(mine::START, |b| b.site)
     }
     pub fn deposits(self) -> &'static [Kind] {
-        match self {
-            Pines => &[Resin, Water, Glow, Mud],
-            Sump => &[Sand, Oil, Ore, Water, Spark, Gas, Gold],
-            Rime => &[Snow, Frost, Brine, Salt, Water, Float],
-            Bloom => &[Spore, Gel, Elixir, Etch, Glow, Mud, Resin],
-            Caldera => &[Ash, Lava, Ore, Gold, Gas, Oil, Spark],
-        }
+        worldgen::active()
+            .style(self)
+            .map_or(&[], |b| b.deposits.as_slice())
     }
 }
-fn ridge(seed: u32, x: i32) -> i32 {
+fn ridge(map: &worldgen::Map, seed: u32, x: i32) -> i32 {
     let fade = ((x - 144).abs() as f64 / 55. - 0.45).clamp(0., 1.);
-    GROUND
+    map.ground
         + (fade
             * (noise(seed, x as f64, 0., 85., 1.) * 23.
                 + noise(seed.wrapping_add(73), x as f64, 0., 24., 1.) * 6.)) as i32
 }
 // The same world-space samples are evaluated on both sides of a page seam.
-pub fn landscape(seed: u32, base: Cell, cells: &mut [u8], fill: &mut [Option<Kind>]) {
+pub fn landscape(
+    map: &worldgen::Map,
+    seed: u32,
+    base: Cell,
+    cells: &mut [u8],
+    fill: &mut [Option<Kind>],
+) {
     let (x0, y0) = base;
     for i in 0..CW {
         let x = x0 + i;
-        let ground = ridge(seed, x);
+        let ground = ridge(map, seed, x);
         let column = noise(seed.wrapping_add(64), x as f64, 0., 21., 1.) as f32;
         let spike = (x.rem_euclid(31) - 15).abs() as f32;
         for j in 0..CH {
             let y = y0 + j;
             let k = (i + j * CW) as usize;
-            let region = Region::at(y);
+            let biome = map.at(y);
+            let region = biome.style;
             let mut put = |m, kind| {
                 cells[k] = m;
                 fill[k] = kind;
@@ -114,9 +82,9 @@ pub fn landscape(seed: u32, base: Cell, cells: &mut [u8], fill: &mut [Option<Kin
             if y < 165 {
                 continue;
             }
-            let depth = (y - 260).rem_euclid(380) - 200;
+            let depth = y - biome.site.y as i32;
             let dx = x - 144;
-            let site = depth.abs() < 108 && dx.abs() < 197 && (260..1400).contains(&y);
+            let site = depth.abs() < 108 && dx.abs() < 197 && y >= map.deep_start;
             if site {
                 let side = ((dx.abs() - 141).max(0) as f32 * 0.65) as i32;
                 let roof = match region {
@@ -174,14 +142,14 @@ pub fn landscape(seed: u32, base: Cell, cells: &mut [u8], fill: &mut [Option<Kin
             fill[k] = f;
         }
     };
-    if y0 < GROUND + 36 && y0 + CH > GROUND - 120 {
+    if y0 < map.ground + 36 && y0 + CH > map.ground - 120 {
         for a in (x0 - 40).div_euclid(64)..=(x0 + CW + 40).div_euclid(64) {
             let mut rng = fastrand::Rng::with_seed((a as u64).wrapping_mul(87103) ^ seed as u64);
             let x = 64 * a + rng.i32(8..54);
             if (110..235).contains(&x) {
                 continue;
             }
-            let y = ridge(seed, x);
+            let y = ridge(map, seed, x);
             let h = rng.i32(42..92);
             for n in -6..h {
                 let span = if n < h / 4 { 2 } else { 1 };
@@ -204,32 +172,29 @@ pub fn landscape(seed: u32, base: Cell, cells: &mut [u8], fill: &mut [Option<Kin
             }
         }
         for x in [181, 220] {
-            for y in GROUND - 22..GROUND + 21 {
+            for y in map.ground - 22..map.ground + 21 {
                 for u in 0..3 {
                     put(x + u, y, WOOD, None)
                 }
             }
         }
         for x in 179..225 {
-            for y in GROUND - 25..GROUND - 21 {
+            for y in map.ground - 25..map.ground - 21 {
                 put(x, y, WOOD, None)
             }
         }
         for x in 197..201 {
-            for y in GROUND - 21..GROUND - 17 {
+            for y in map.ground - 21..map.ground - 17 {
                 put(x, y, LAMP, None)
             }
         }
     }
-    if y0 + CH <= 260 {
-        return;
-    }
-    for level in (y0 - 100 - 460).div_euclid(380)..=(y0 + CH + 100 - 460).div_euclid(380) {
-        let y = 460 + 380 * level;
-        if !(460..=1220).contains(&y) {
+    for biome in map.biomes.iter().skip(2) {
+        let y = biome.site.y as i32;
+        if y < y0 - 100 || y > y0 + CH + 100 || x0 > 350 || x0 + CW < -45 {
             continue;
         }
-        let region = Region::at(y);
+        let region = biome.style;
         if region == Bloom {
             for (x, h, w) in [(23, 56, 33), (83, 29, 21), (252, 53, 35), (307, 24, 19)] {
                 for t in -17..h {
@@ -275,7 +240,7 @@ pub fn landscape(seed: u32, base: Cell, cells: &mut [u8], fill: &mut [Option<Kin
             }
         }
         // Sealed, breakable mineral pockets under the ledges.
-        for (idx, &material) in region.deposits().iter().enumerate() {
+        for (idx, &material) in biome.deposits.iter().enumerate() {
             let x = [115, 221, 62, 264, 12, 311, -23][idx];
             let mut rng = fastrand::Rng::with_seed(seed as u64 ^ (idx * 3583) as u64 ^ y as u64);
             let cy = y + rng.i32(48..86);

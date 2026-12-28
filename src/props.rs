@@ -91,8 +91,9 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
     if (0..=4).contains(&k.0) && (0..=2).contains(&k.1) {
         return;
     }
-    if regions::REGIONS.iter().any(|r| {
-        (r.site() - start - xy((CW, CH)) * 0.5)
+    let map = worldgen::active();
+    if map.biomes.iter().any(|r| {
+        (r.site - start - xy((CW, CH)) * 0.5)
             .abs()
             .cmple(v(68., 60.))
             .all()
@@ -104,9 +105,10 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
             ^ (seed as u64).wrapping_mul(0xe4365aad317fc261),
     );
     let pick = rng.u8(0..5);
-    if pick >= 3 {
+    use worldgen::PropType;
+    let Some(&prop_type) = map.at(k.1 * CH + CH / 2).props.get(pick as usize) else {
         return;
-    }
+    };
     let mut occupied = page.cells.clone();
     for q in &page.p {
         let (x, y) = cell(q.p);
@@ -116,7 +118,7 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
     let solid = |x: i32, y: i32| page.cells[(y * CW + x) as usize] != AIR;
     for _ in 0..28 {
         let x = rng.i32(9..CW - 9);
-        if pick == 2 {
+        if matches!(prop_type, PropType::Weight) {
             for y in 1..CH - 39 {
                 if solid(x, y)
                     && (1..15).all(|dy| free(x, y + dy))
@@ -133,7 +135,7 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
                 if (-3..=3).any(|dx| solid(x + dx, y))
                     && (-5..5).all(|dx| (1..=12).all(|dy| free(x + dx, y - dy)))
                 {
-                    let (prop, r) = if pick == 0 {
+                    let (prop, r) = if matches!(prop_type, PropType::Crate) {
                         (Prop::Crate, 5.)
                     } else {
                         (Prop::Keg { armed: false }, 4.)

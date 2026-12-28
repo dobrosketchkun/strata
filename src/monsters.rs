@@ -639,21 +639,20 @@ impl Wildlife {
     }
     pub fn populate(&mut self, seed: u32, key: Cell, page: &Page, offset: V) {
         let base = xy((key.0 * CW, key.1 * CH));
-        for (c, kind) in [
-            ((94, 94), Tick),
-            ((96, 41), Wing),
-            ((221, 48), Eye),
-            ((277, 90), Ox),
-            ((334, 92), Spitter),
-            ((237, 425), Wisp),
-            ((65, 820), Puff),
-            ((251, 1174), Drake),
-        ] {
-            let p = xy(c) - base;
-            if point_in(p, xy((CW, CH))) {
-                self.mobs.push(Monster::new(kind, p + offset));
-                return;
+        let map = worldgen::active();
+        let mut fixed = false;
+        for biome in &map.biomes {
+            for &(index, offset_from_site) in &biome.encounters {
+                let p = biome.site + xy(offset_from_site) - base;
+                if point_in(p, xy((CW, CH))) {
+                    self.mobs
+                        .push(Monster::spawn(&catalog().creatures[index], p + offset));
+                    fixed = true;
+                }
             }
+        }
+        if fixed {
+            return;
         }
         if (0..=4).contains(&key.0) && (0..=1).contains(&key.1) {
             return;
@@ -662,12 +661,15 @@ impl Wildlife {
             ((key.0 as u32 as u64) << 32 | key.1 as u32 as u64)
                 ^ (seed as u64).wrapping_mul(0x84d6b95baf54ae17),
         );
-        use regions::Region;
-        if base.y < (regions::GROUND - 95) as f32 {
+        if base.y < (map.ground - 95) as f32 {
             return;
         }
-        let Some(profile) = catalog().pick(Region::at(base.y as i32 + CH / 2), rng.usize(0..10))
-        else {
+        let biome = map.at(base.y as i32 + CH / 2);
+        let roll = rng.usize(0..10);
+        let Some(profile) = (match &biome.creatures {
+            Some(ids) => ids.get(roll).map(|&i| &catalog().creatures[i]),
+            None => catalog().pick(biome.style, roll),
+        }) else {
             return;
         };
         let kind = profile.skin;
@@ -688,7 +690,7 @@ impl Wildlife {
                     j < CH && (x - a - 1..=x + a).all(|i| mask[(j * CW + i) as usize] == AIR)
                 }) {
                     let at = base + xy((x, y));
-                    if regions::REGIONS.iter().any(|r| r.site().distance(at) < 81.) {
+                    if map.biomes.iter().any(|r| r.site.distance(at) < 81.) {
                         continue;
                     }
                     self.mobs.push(Monster::spawn(profile, offset + xy((x, y))));

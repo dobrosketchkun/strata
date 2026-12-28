@@ -335,11 +335,7 @@ impl Canvas {
                 let wy = y0 + y as i32;
                 let next = Region::at(wy + 32);
                 if next != region && bg.backdrops.len() == 4 {
-                    let boundary = match region {
-                        Pines => regions::GROUND + 75,
-                        Sump => 260,
-                        _ => wy + 380 - (wy - 260).rem_euclid(380),
-                    };
+                    let boundary = worldgen::active().edge(wy);
                     let t = 1. - (boundary - wy) as f32 / 32.;
                     let layer = match next {
                         Rime => &bg.backdrops[1],
@@ -890,7 +886,8 @@ fn surface(
         - 6) as f32;
     let a = x as f32;
     let b = y as f32;
-    let region = if mine { Region::at(y) } else { Sump };
+    let biome = mine.then(|| worldgen::active().at(y));
+    let region = biome.map_or(Sump, |b| b.style);
     match m {
         LAMP => 0xffcf52,
         ORE => tint(0xcc7834, n * 5.),
@@ -926,7 +923,7 @@ fn surface(
             }
         }
         _ if above && mine => tint(
-            match region {
+            biome.and_then(|b| b.rim).unwrap_or(match region {
                 Rime => 0xa3eeff,
                 Bloom => 0x62dd98,
                 Caldera => 0xf1854e,
@@ -938,18 +935,18 @@ fn surface(
                         0x5d8573
                     }
                 }
-            },
+            }),
             n * 2.,
         ),
         _ => tint(
             if mine {
-                match region {
+                biome.and_then(|b| b.rock).unwrap_or(match region {
                     Sump => 0x2c2b3c,
                     Pines => 0x5c4234,
                     Rime => 0x36638b,
                     Bloom => 0x402749,
                     Caldera => 0x41232a,
-                }
+                })
             } else {
                 0x516276
             },

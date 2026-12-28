@@ -59,6 +59,8 @@ struct Body {
 struct State {
     seed: u32,
     #[serde(default)]
+    world_key: u32,
+    #[serde(default)]
     material_keys: Vec<String>,
     anchor: Cell,
     pages: Vec<Cell>,
@@ -120,6 +122,7 @@ impl State {
             .collect();
         Self {
             seed: g.seed,
+            world_key: worldgen::active().key,
             material_keys: engine::materials::registry()
                 .extras()
                 .iter()
@@ -418,6 +421,12 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
             invalid(&e.to_string())
         }
     })?;
+    if state.world_key != worldgen::active().key {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Restore the world.json layout used by this checkpoint.",
+        ));
+    }
     if let Some(script) = state
         .bodies
         .iter()
@@ -500,7 +509,13 @@ pub(crate) struct Slot {
 
 impl Slot {
     pub fn open(root: &Path, seed: u32) -> io::Result<(Self, Option<Mine>)> {
-        fs::create_dir_all(root)?;
+        let key = worldgen::active().key;
+        let root = if key == 0 {
+            root.to_owned()
+        } else {
+            root.join(format!("world-{key:08x}"))
+        };
+        fs::create_dir_all(&root)?;
         let path = |ext: &str| root.join(format!("{seed}.{ext}"));
         let lock = File::options()
             .create(true)
@@ -893,6 +908,7 @@ mod tests {
         let mut old = serde_json::to_value(state).unwrap();
         old.as_object_mut().unwrap().remove("material_keys");
         old.as_object_mut().unwrap().remove("powers");
+        old.as_object_mut().unwrap().remove("world_key");
         bytes.extend(MAGIC);
         bytes.extend(VERSION.to_le_bytes());
         write_block(
@@ -907,6 +923,21 @@ mod tests {
         assert!(!restored.powers.active("snowfall"));
     }
 
+    #[test]
+    fn mismatched_world_recipe_cannot_replace_the_current_save() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut slot, _) = Slot::open(root.path(), 37).unwrap();
+        let g = Mine::new(37);
+        slot.save(&g).unwrap();
+        let before = fs::read(&slot.main).unwrap();
+        let mut next = Snapshot::capture(&g);
+        next.state.world_key = 1;
+        assert_eq!(
+            slot.commit(next).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(fs::read(&slot.main).unwrap(), before);
+    }
     #[test]
     fn remote_machines_links_and_latest_pages_survive_travel() {
         let mut g = Mine::new(37);

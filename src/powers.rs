@@ -4,7 +4,6 @@ use crate::{
     engine::script::{self, Director, Effect, Instance, Role, Signals},
     entities::{catalog, Creature},
     mine::Mine,
-    regions::Region,
     solids::Pose,
     *,
 };
@@ -290,7 +289,7 @@ impl Powers {
             && (self.equipped.is_none() || self.equipped().is_some())
             && self
                 .previous_region
-                .is_none_or(|r| (r as usize) < regions::REGIONS.len())
+                .is_none_or(|r| (r as usize) < worldgen::active().biomes.len())
     }
     pub(crate) fn missing(&self) -> Option<&str> {
         let rules = &catalog().rules;
@@ -313,15 +312,6 @@ impl Powers {
     }
 }
 
-fn region_id(region: Region) -> &'static str {
-    match region {
-        Region::Pines => "Pines",
-        Region::Sump => "Sump",
-        Region::Bloom => "Bloom",
-        Region::Rime => "Rime",
-        Region::Caldera => "Caldera",
-    }
-}
 impl Mine {
     pub fn script_fault(&self) -> Option<String> {
         let brains = self.wildlife.mobs.iter().filter_map(|m| m.brain.as_ref());
@@ -345,7 +335,7 @@ impl Mine {
         Signals {
             health: self.health,
             grounded: self.grounded,
-            region: region_id(Region::at(self.pos.y as i32)),
+            region: &worldgen::active().at(self.pos.y as i32).id,
             tick: self.world.tick,
             ..Signals::default()
         }
@@ -378,7 +368,7 @@ impl Mine {
     }
 
     pub(crate) fn world_events(&mut self, before_kills: u32, before_health: i32) {
-        let region = Region::at(self.pos.y as i32) as u8;
+        let region = worldgen::active().at(self.pos.y as i32).index;
         let prev = self.powers.previous_region.replace(region);
         if self.powers.events.is_empty() || self.health == 0 {
             return;

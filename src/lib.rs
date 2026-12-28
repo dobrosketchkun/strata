@@ -22,3 +22,4 @@ mod regression;
 pub mod scenes;
 pub mod terrain;
 pub mod view;
+pub mod worldgen;

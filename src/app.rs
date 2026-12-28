@@ -16,6 +16,7 @@ mod settings;
 mod spawner;
 mod ui;
 use ui::*;
+static WORLD_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PACK_WARNING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 fn pack_dir() -> std::path::PathBuf {
@@ -55,7 +56,11 @@ pub fn init() {
     }
     if let Err(e) = load_materials() {
         eprintln!("Invalid materials.json: {e}");
-        if arg("--check-materials") || arg("--check-entities") || arg("--check-scripts") {
+        if arg("--check-world")
+            || arg("--check-materials")
+            || arg("--check-entities")
+            || arg("--check-scripts")
+        {
             std::process::exit(1);
         }
         let _ = PACK_WARNING.set(format!(
@@ -77,7 +82,7 @@ pub fn init() {
     }
     if let Err(e) = entities::load(&pack_dir()) {
         eprintln!("Invalid entity pack: {e}");
-        if arg("--check-entities") || arg("--check-scripts") {
+        if arg("--check-world") || arg("--check-entities") || arg("--check-scripts") {
             std::process::exit(1);
         }
         let _ = PACK_WARNING.set(format!(
@@ -120,6 +125,21 @@ pub fn init() {
         .num_threads(threads)
         .build_global()
         .expect("start workers");
+}
+pub fn init_world(seed: u32) {
+    let choice = std::env::args().skip_while(|s| s != "--world").nth(1);
+    if arg("--world") && choice.is_none() {
+        eprintln!("Expected layout name after --world");
+        std::process::exit(1);
+    }
+    if let Err(e) = worldgen::load(&pack_dir(), choice.as_deref(), seed) {
+        eprintln!("Invalid world.json: {e}");
+        if arg("--check-world") || arg("--world") {
+            std::process::exit(1)
+        }
+        let _ = PACK_WARNING.set(format!("World pack error: {e}"));
+        WORLD_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 pub fn config(title: &str, w: i32, h: i32) -> Conf {
     Conf {
@@ -603,8 +623,8 @@ fn field_kit(
     progress: &mut progress::Progress,
     shelf: &mut sample::Shelf,
     powers: &mut powers::Panel,
+    destinations: &mut usize,
 ) -> bool {
-    use crate::regions::{Region, REGIONS};
     draw_rectangle(0., 0., 1152., 648., color(0x060e19).with_alpha(0.74));
 
     frame(Rect::new(106., 46., 940., 556.));
@@ -615,12 +635,37 @@ fn field_kit(
         return true;
     }
 
-    let current = Region::at(g.pos.y as i32);
-    let mut guide = current.guide();
-    for (i, region) in REGIONS.into_iter().enumerate() {
-        let x = 132. + i as f32 * 179.;
+    let map = worldgen::active();
+    let current = map.at(g.pos.y as i32);
+    let mut guide = &current.guide;
+    let pages = map.biomes.len().div_ceil(5);
+    if pages > 1 {
+        if button(Rect::new(879., 174., 36., 30.), "<", false, mouse) {
+            *destinations = (*destinations + pages - 1) % pages;
+        }
+        if button(Rect::new(984., 174., 36., 30.), ">", false, mouse) {
+            *destinations = (*destinations + 1) % pages;
+        }
+        fit(
+            &format!("{} / {}", *destinations + 1, pages),
+            Rect::new(915., 174., 69., 30.),
+            15,
+            DIM,
+        );
+    }
+    for (slot, biome) in map
+        .biomes
+        .iter()
+        .skip(*destinations * 5)
+        .take(5)
+        .enumerate()
+    {
+        let i = biome.style as usize;
+        let x = 132. + slot as f32 * 179.;
         let r = Rect::new(x, 115., 171., 56.);
-        let ink = [0xaed681, AMBER, 0x8adbff, 0xe89ef6, 0xff8357][i];
+        let ink = biome
+            .rim
+            .unwrap_or([0xaed681, AMBER, 0x8adbff, 0xe89ef6, 0xff8357][i]);
         let icon = [
             [8, 28, 62, 28, 62, 127, 8],
             [127, 99, 85, 73, 65, 65, 65],
@@ -628,17 +673,22 @@ fn field_kit(
             [28, 54, 119, 127, 8, 8, 28],
             [4, 12, 26, 58, 119, 119, 42],
         ][i];
-        if face(r, region == current, mouse) {
-            g.travel(region);
+        if face(r, biome.index == current.index, mouse) {
+            g.visit(biome);
             return true;
         }
-        stamp(x + 13., 136., icon, ink);
-        fit(region.name(), Rect::new(x + 30., 115., 137., 56.), 18, ink);
+        stamp(x + 13., 136., biome.icon.unwrap_or(icon), ink);
+        fit(&biome.name, Rect::new(x + 30., 115., 137., 56.), 18, ink);
         if r.contains(mouse) {
-            guide = region.guide()
+            guide = &biome.guide
         }
     }
-    text(guide, 132., 181., 16, DIM);
+    fit(
+        guide,
+        Rect::new(132., 174., if pages > 1 { 735. } else { 888. }, 30.),
+        16,
+        DIM,
+    );
     panel(Rect::new(132., 209., 888., 1.), LINE);
     let extras = engine::materials::registry().extras();
     for (i, label) in ["Standard", "Pack", "Powers"].into_iter().enumerate() {
@@ -735,6 +785,7 @@ pub async fn expedition(seed: u32) {
     let mut kick_mode = false;
     let mut kick = None;
     let mut attacking = false;
+    let mut destinations = worldgen::active().at(g.pos.y as i32).index as usize / 5;
     let mut kit = arg("--kit") || arg("--powers");
     let mut powers = powers::Panel::new(arg("--powers"));
     let mut shelf = sample::Shelf::new();
@@ -1021,7 +1072,17 @@ pub async fn expedition(seed: u32) {
                 g.home()
             }
         }
-        if kit && field_kit(&mut g, m, &mut tool, &mut progress, &mut shelf, &mut powers) {
+        if kit
+            && field_kit(
+                &mut g,
+                m,
+                &mut tool,
+                &mut progress,
+                &mut shelf,
+                &mut powers,
+                &mut destinations,
+            )
+        {
             kit = false;
             kick_mode = false;
             paint_at = 0;
@@ -1050,7 +1111,7 @@ pub async fn expedition(seed: u32) {
             queued = None;
         }
         fit(
-            regions::Region::at(g.pos.y as i32).name(),
+            &worldgen::active().at(g.pos.y as i32).name,
             Rect::new(10., 685., 128., 26.),
             17,
             0xffcd7e,
@@ -1159,13 +1220,17 @@ pub fn snapshot(mine: bool, seed: u32) {
         let mut g = Mine::new(seed);
         let bg = Canvas::background(seed);
         let mut c = Canvas::new(VIEW);
-        for region in regions::REGIONS {
-            g.travel(region);
+        for biome in &worldgen::active().biomes {
+            g.visit(biome);
             for _ in 0..12 {
                 g.advance(Input::default())
             }
             mine_frame(&g, &mut c, &bg, g.pos + V::X * 40.);
-            c.export(dir.join(format!("region-{region:?}.png")).to_str().unwrap())
+            c.export(
+                dir.join(format!("region-{}.png", biome.id))
+                    .to_str()
+                    .unwrap(),
+            )
         }
         let mut g = Mine::new(seed);
         let aim = v(210., 78.);

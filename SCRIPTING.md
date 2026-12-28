@@ -127,7 +127,7 @@ Each instance has its own writable `this.state` and nonnegative `this.timer`. Fo
 | All | `health` and `grounded` refer to the creature for a brain and the miner otherwise. |
 | Brains and abilities | `dx`, `dy` and `distance` describe the target relative to the actor's center in whole cells. Abilities target the pointer. Creatures target the miner, the last sighting or home. |
 | Brains | `visible` reports sight of the miner. `ready` includes sight, range, movement state and attack cooldown. |
-| Abilities and events | `region` is one of `"Pines"`, `"Sump"`, `"Rime"`, `"Bloom"` or `"Caldera"`. |
+| Abilities and events | `region` is the biome ID from [world.json](WORLDGEN.md), such as `"Rime"` or `"Amber"`. |
 | Events | `entered` is true on the first tracked tick or a change of biome. `blasts` counts blast events this tick. `kills` counts creature deaths and `hurt` counts miner health lost during the wildlife update. |
 
 Offsets and speeds use world axes, positive right and down. Speeds are in cells per second, with each component limited to ±120.

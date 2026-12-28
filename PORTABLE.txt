@@ -24,6 +24,12 @@ Try Cave dust with Ember drill underground or Frost jet over water.
 Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
+WORLDS
+Double-click amber.bat and choose Amber Refinery in the Field kit.
+Blast the resin still and the gold separator. Use the arrows below
+the destinations to reach the last biome. Amber saves separately.
+Edit asset-pack/world.json and restart. See WORLDGEN.md for examples.
+
 SETTINGS
 The sliders button near the frame rate opens settings and pauses the world.
 Apply keeps changes. The Lab remembers brush size and experiment. Expedition

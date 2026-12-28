@@ -222,7 +222,12 @@ impl Mine {
         self.travel(regions::Region::Sump)
     }
     pub fn travel(&mut self, region: regions::Region) {
-        let dest = region.site();
+        if let Some(biome) = worldgen::active().style(region) {
+            self.visit(biome);
+        }
+    }
+    pub fn visit(&mut self, biome: &worldgen::Biome) {
+        let dest = biome.site;
         let k = key(dest);
         self.blocked = !self.shift((k.0 - GRID.0 / 2, k.1 - GRID.1 / 2));
         if !self.blocked {

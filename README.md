@@ -19,6 +19,12 @@ Click the sliders icon beside the frame rate or launch with `--settings`. The wo
 
 The Lab remembers the last experiment you clicked and the brush size. A command-line `--scene` selection is temporary. Expedition remembers camera zoom for new runs. Resuming restores the checkpoint camera. Settings live in `settings/lab.json` and `settings/expedition.json`. These files are independent of your worlds. An amber sliders icon indicates a write failure.
 
+## World generation
+
+Double-click **amber.bat** and choose **Amber Refinery** in the Field kit. Break the resin still on the left or blast open the gold separator on the right. This layout inserts a new layer below the Sump. Use the arrows below the destinations for the next page. The regular Expedition launcher keeps the classic layout.
+
+Edit [world.json](assets/world.json) through an asset pack to change the layers, cave shapes, mineral deposits, buildings, creatures and props. See [Authoring worlds](WORLDGEN.md) for a complete biome example and save compatibility. Check a layout with `expedition.bat --check-world --world amber`.
+
 ## Creatures and prefabs
 
 In Expedition, open **Field kit → Place creatures**. Choose a creature with the arrows, click open space for each copy and click **Done** to resume. Try a Bloom seeder above water or a Rime ram facing a timber wall. Use **Field kit → Prefabs** to place the Frost capsule, then kick it into a wall. For a temporary world run `expedition.bat --creatures --no-save`.
@@ -248,7 +254,7 @@ The miner has 100 HP and gets a brief reprieve after each hit. Only creature att
 
 ### Saving and resuming
 
-Expedition keeps one run per seed. Launch `expedition.bat` to continue the default seed (37) or `expedition.bat --seed 123` to play another. A restored run starts paused. Click **Play** to continue.
+Expedition keeps one run per seed and world configuration. Launch `expedition.bat` to continue the default seed (37) or `expedition.bat --seed 123` to play another. A restored run starts paused. Click **Play** to continue.
 
 - Expedition saves every **2 minutes of simulated play** by default. In Settings, choose **Off**, **2 min** or **5 min**. Paused time doesn't count. Autosaves wait for you to finish painting timber or revive the miner.
 - **Field kit → Save** starts a background checkpoint and resets the timer. The Field kit shows progress and the last saved tick. Closing the window or exiting with Escape waits for any pending write and saves the latest state, even with autosave off. A forced termination loses changes since the last completed checkpoint.
@@ -259,7 +265,7 @@ The save includes explored chunks, particles, heat, creatures, projectiles, movi
 
 You can continue playing while Expedition writes and verifies the snapshot. Only one checkpoint runs at a time. If it fails, the game offers a retry. Large worlds can take longer to save and exit.
 
-The files are `saves/37.strata` and, after a second save, `saves/37.bak` for the default seed. If the latest file is missing or damaged, Expedition tries the backup. If the format is newer, both files fail validation or the seed is open in another window, the game offers to quit or play without saving. Keep both files when moving a run to another computer. The empty `.lock` file can stay in place.
+The files are `saves/37.strata` and, after a second save, `saves/37.bak` for the default seed and classic layout. Custom worlds use separate `saves/world-<key>` folders. If the latest file is missing or damaged, Expedition tries the backup. If the format is newer, both files fail validation or the seed is open in another window, the game offers to quit or play without saving. Keep both files and the corresponding asset pack when moving a run to another computer. The empty `.lock` file can stay in place.
 
 ### Exploring
 

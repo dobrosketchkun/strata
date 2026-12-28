@@ -23,6 +23,7 @@ try {
     Copy-Item -LiteralPath "$bin/main.exe" -Destination "$out/Matter Lab.exe"
     Copy-Item -LiteralPath "$bin/expedition.exe" -Destination "$out/Expedition.exe"
     Copy-Item -LiteralPath "PORTABLE.txt" -Destination "$out/Read me.txt"
+    Copy-Item -LiteralPath "amber.bat" -Destination "$out/amber.bat"
     Copy-Item -LiteralPath "ENTITIES.md" -Destination "$out/ENTITIES.md"
     Copy-Item -LiteralPath "SCRIPTING.md" -Destination "$out/SCRIPTING.md"
     Copy-Item -LiteralPath "engine/materials.json" -Destination "$out/asset-pack/materials.json"
@@ -31,6 +32,8 @@ try {
     Copy-Item -LiteralPath "assets/behaviors.rhai" -Destination "$out/asset-pack/behaviors.rhai"
     Copy-Item -LiteralPath "assets/expedition.json" -Destination "$out/asset-pack/expedition.json"
     Copy-Item -LiteralPath "assets/expedition.rhai" -Destination "$out/asset-pack/expedition.rhai"
+    Copy-Item -LiteralPath "assets/world.json" -Destination "$out/asset-pack/world.json"
+    Copy-Item -LiteralPath "WORLDGEN.md" -Destination "$out/WORLDGEN.md"
     $registry = Get-Content -LiteralPath 'assets/registry.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($creature in $registry.creatures.PSObject.Properties) {
         $creature.Value.PSObject.Properties.Remove('attack')

@@ -3,6 +3,14 @@ use strata::{app, checks};
 fn main() {
     app::init();
     let seed = app::number("--seed", 37) as u32;
+    app::init_world(seed);
+    if app::arg("--check-world") {
+        if let Err(e) = strata::worldgen::check(seed) {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     if app::arg("--bench") {
         checks::benchmark(seed);
         return;

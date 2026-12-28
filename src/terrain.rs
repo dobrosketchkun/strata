@@ -3,6 +3,7 @@ use crate::{
         Kind::{self, *},
         Particle,
     },
+    worldgen::{Biome, Brush, Map, Structure},
     *,
 };
 pub const CW: i32 = 80;
@@ -26,7 +27,7 @@ pub(crate) fn noise(seed: u32, x: f64, y: f64, sx: f64, sy: f64) -> f64 {
     let row = |b| hash(i, b) * (1. - u) + hash(i + 1, b) * u;
     row(j) * (1. - w) + row(j + 1) * w
 }
-fn caves(seed: u32, x: f64, y: f64) -> (u8, Option<Kind>) {
+fn caves(biome: &Biome, seed: u32, x: f64, y: f64) -> (u8, Option<Kind>) {
     let n = |k, s, t| noise(seed.wrapping_add(k), x, y, s, t);
     let dx = n(1, 74., 97.);
     let dy = n(2, 96., 65.);
@@ -34,31 +35,26 @@ fn caves(seed: u32, x: f64, y: f64) -> (u8, Option<Kind>) {
     let rough = n(4, 3., 3.);
     let (u, v) = (x + 32. * dx + 5. * grain, y + 28. * dy + 4. * grain);
     let edge = grain * 0.08 + rough * 0.04;
-    use crate::regions::Region::*;
-    let region = crate::regions::Region::at(y as i32);
-    let (sx, sy) = match region {
-        Rime => (112., 32.),
-        Bloom => (92., 95.),
-        Caldera => (36., 110.),
-        _ => (90., 62.),
-    };
+    let [sx, sy] = biome.scale;
     let f = noise(seed.wrapping_add(5), u, v, sx, sy);
     let m = noise(seed.wrapping_add(6), u, v, 145., 116.);
     let h = y - 68. - 69. * noise(seed.wrapping_add(7), x, 0., 119., 1.) - 16. * dy;
     let l = x - 179. - 88. * noise(seed.wrapping_add(8), 0., y, 1., 143.) - 21. * dx;
-    if f.abs() < (if region == Bloom { 0.17 } else { 0.095 }) + edge
+    if f.abs() < biome.opening + edge
         || m + f * 0.34 + edge > 0.52
         || ((h + 121.).rem_euclid(242.) - 121.).abs() < 23. + 10. * dx + edge * 48.
         || ((l + 157.).rem_euclid(314.) - 157.).abs() < 18. + 8. * dy + edge * 35.
     {
         return (AIR, None);
     }
-    if noise(seed.wrapping_add(10), u, v, 44., 16.) + edge > 0.72 {
-        let deposits = region.deposits();
-        let k = (noise(seed.wrapping_add(41), x, y, 90., 64.) * 3. + 3.) as usize % deposits.len();
-        return (AIR, Some(if region == Sump { Sand } else { deposits[k] }));
+    if noise(seed.wrapping_add(10), u, v, 44., 16.) + edge > biome.pocket_threshold {
+        let deposits = &biome.pockets;
+        let k = (noise(seed.wrapping_add(41), x, y, 90., 64.) * (deposits.len() as f64 * 0.5)
+            + deposits.len() as f64 * 0.5) as usize
+            % deposits.len();
+        return (AIR, Some(deposits[k]));
     }
-    if noise(seed.wrapping_add(9), x + y * 2., y, 17., 14.).abs() < 0.14
+    if noise(seed.wrapping_add(9), x + y * 2., y, 17., 14.).abs() < biome.ore_width
         && grain + rough * 0.45 > 0.46
     {
         (ORE, None)
@@ -72,13 +68,13 @@ fn random(seed: u32, x: i32, y: i32) -> fastrand::Rng {
             ^ (seed as u64).wrapping_mul(0x9e3779b97f4a7c15),
     )
 }
-fn candidate(seed: u32, i: i32, j: i32) -> (i32, i32, u32, u8) {
+fn candidate(seed: u32, i: i32, j: i32) -> (i32, i32, u32, fastrand::Rng) {
     let mut rng = random(seed.wrapping_add(73), i, j);
     (
         i * 144 + rng.i32(0..144),
         j * 114 + rng.i32(0..114),
         rng.u32(..),
-        rng.u8(0..6),
+        rng,
     )
 }
 struct Stamp<'a> {
@@ -126,14 +122,26 @@ impl Stamp<'_> {
             self.rect(x, b + 7, 3, 3, LAMP)
         }
     }
-    fn make(&mut self, kind: u8, mut rng: fastrand::Rng, region: regions::Region) {
+    fn draw(&mut self, brushes: &[Brush]) {
+        for b in brushes {
+            let (x, y) = b.at;
+            let (w, h) = b.size;
+            for j in y.max(-self.y)..(y + h).min(CH - self.y) {
+                for i in x..x + w {
+                    self.set(i, j, b.tile, b.fill);
+                }
+            }
+        }
+    }
+    fn make(&mut self, kind: u8, mut rng: fastrand::Rng, biome: &Biome) {
+        let region = biome.style;
         if kind != 6 && rng.bool() {
             self.flip = -1
         }
         let radius = rng.i32(41..66);
         let r = radius as f32;
         let material = match kind {
-            _ if region != regions::Region::Sump => *rng.choice(region.deposits().iter()).unwrap(),
+            _ if region != regions::Region::Sump => *rng.choice(biome.deposits.iter()).unwrap(),
             0 => *rng.choice([Lava, Oil, Water].iter()).unwrap(),
             4 => *rng.choice([Water, Water, Oil, Lava].iter()).unwrap(),
             _ => Water,
@@ -141,9 +149,9 @@ impl Stamp<'_> {
         let steps = rng.i32(2..6);
         // Regional landmarks use the same ranked world anchors as the mine.
         // Build their details in local coordinates so adjacent pages agree.
-        if kind == 1 || kind == 5 {
+        if kind == 7 {
             use regions::Region::*;
-            if matches!(region, Rime | Bloom | Caldera) {
+            {
                 for x in -radius..=radius {
                     let rim = (radius * radius - x * x) as f32;
                     let h = (rim.sqrt() * 0.76) as i32;
@@ -287,7 +295,7 @@ impl Stamp<'_> {
                         b - 15,
                         18,
                         12,
-                        *rng.choice(region.deposits().iter()).unwrap(),
+                        *rng.choice(biome.deposits.iter()).unwrap(),
                     )
                 }
             }
@@ -310,7 +318,7 @@ impl Stamp<'_> {
                     -12,
                     2 * span,
                     rng.i32(16..36),
-                    *rng.choice(region.deposits().iter()).unwrap(),
+                    *rng.choice(biome.deposits.iter()).unwrap(),
                 )
             }
             4 => {
@@ -355,29 +363,42 @@ impl Stamp<'_> {
         }
     }
 }
-pub fn generate(seed: u32, (cx, cy): Cell) -> Page {
+pub fn generate(seed: u32, key: Cell) -> Page {
+    generate_with(worldgen::active(), seed, key)
+}
+pub(crate) fn generate_with(map: &Map, seed: u32, (cx, cy): Cell) -> Page {
     let (x0, y0) = (cx * CW, cy * CH);
     let mut cells = vec![0; AREA];
     let mut fill = vec![None; AREA];
     for j in 0..CH {
+        let biome = map.at(y0 + j);
         for i in 0..CW {
             let k = (j * CW + i) as usize;
-            (cells[k], fill[k]) = caves(seed, (x0 + i) as f64, (y0 + j) as f64)
+            (cells[k], fill[k]) = caves(biome, seed, (x0 + i) as f64, (y0 + j) as f64)
         }
     }
     let mut stamp = |x: i32, y: i32, kind| {
-        Stamp {
+        let mut stamp = Stamp {
             x: x - x0,
             y: y - y0,
             flip: 1,
             terrain: &mut cells,
             fill: &mut fill,
+        };
+        let mut rng = random(seed, x, y);
+        match kind {
+            Structure::Builtin(k) => stamp.make(k, rng, map.at(y)),
+            Structure::Custom(k) => {
+                if rng.bool() {
+                    stamp.flip = -1;
+                }
+                stamp.draw(&map.structures[k]);
+            }
         }
-        .make(kind, random(seed, x, y), regions::Region::at(y))
     };
     for i in (x0 - 72).div_euclid(144)..=(x0 + CW + 72).div_euclid(144) {
         for j in (y0 - 67).div_euclid(114)..=(y0 + CH + 67).div_euclid(114) {
-            let (x, y, rank, kind) = candidate(seed, i, j);
+            let (x, y, rank, mut pick) = candidate(seed, i, j);
             if (x - 154).abs() < 168 && (-131..154).contains(&(y - 80)) {
                 continue;
             }
@@ -389,11 +410,14 @@ pub fn generate(seed: u32, (cx, cy): Cell) -> Page {
             }) {
                 continue;
             }
-            stamp(x, y, kind)
+            let choices = &map.at(y).structures;
+            if !choices.is_empty() {
+                stamp(x, y, choices[pick.u8(0..choices.len() as u8) as usize])
+            }
         }
     }
     if x0 < 250 && x0 + CW > 55 && y0 < 168 && y0 + CH > 5 {
-        stamp(154, 80, 6)
+        stamp(154, 80, Structure::Builtin(6))
     }
     // A traversable first hunting ground beyond the reservoir.
     for i in 0..CW {
@@ -411,7 +435,23 @@ pub fn generate(seed: u32, (cx, cy): Cell) -> Page {
             }
         }
     }
-    regions::landscape(seed, (x0, y0), &mut cells, &mut fill);
+    regions::landscape(map, seed, (x0, y0), &mut cells, &mut fill);
+    // Fixed structures are authored relative to travel sites, never mirrored.
+    for layer in &map.biomes {
+        for &(index, (dx, dy)) in &layer.landmarks {
+            let (x, y) = (layer.site.x as i32 + dx - x0, layer.site.y as i32 + dy - y0);
+            if (-72..CW + 72).contains(&x) && (-66..CH + 66).contains(&y) {
+                Stamp {
+                    x,
+                    y,
+                    flip: 1,
+                    terrain: &mut cells,
+                    fill: &mut fill,
+                }
+                .draw(&map.structures[index]);
+            }
+        }
+    }
     let mut rng = random(seed, cx, cy);
     let mut p = vec![];
     for (k, m) in fill.into_iter().enumerate() {

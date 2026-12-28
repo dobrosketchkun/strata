@@ -27,7 +27,10 @@ pub(super) struct Progress {
 }
 impl Progress {
     pub fn start(seed: u32) -> (Self, Mine, bool) {
-        let root = (!arg("--no-save") && !arg("--capture")).then_some(Path::new("saves"));
+        let root = (!arg("--no-save")
+            && !arg("--capture")
+            && !WORLD_FAILED.load(std::sync::atomic::Ordering::Relaxed))
+        .then_some(Path::new("saves"));
         Self::open(seed, root)
     }
 
@@ -123,7 +126,12 @@ impl Progress {
 
     pub fn header(&mut self, g: &Mine, mouse: V) {
         fit(
-            &format!("Seed {}    /    {}", g.seed, self.status),
+            &format!(
+                "{}    /    Seed {}    /    {}",
+                worldgen::active().layout,
+                g.seed,
+                self.status
+            ),
             Rect::new(293., 63., 376., 32.),
             17,
             if self.slot.is_some() { TEAL } else { AMBER },
