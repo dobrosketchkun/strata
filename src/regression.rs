@@ -499,6 +499,41 @@ fn full_field_kit_and_lab_palette() {
     assert!(tools.into_iter().eq(0..BRUSH.len()));
 }
 #[test]
+fn pack_brush_inspection_heat_and_reactions() {
+    let pack = engine::materials::registry();
+    for (i, m) in pack.extras().iter().enumerate() {
+        let k = scenes::BRUSH.len() + i;
+        assert!(scenes::material_page(scenes::tool_page(k)).contains(&k));
+        let mut w = scene(4);
+        let tool = scenes::brush(k);
+        assert_eq!(tool, Pour(m.kind));
+        w.paint(v(140., 90.), 5., tool);
+        assert!(!w.p.is_empty());
+        let mut canvas = view::Canvas::new(w.size);
+        canvas.render(&w, (0, 0), (0, 0), None);
+        assert_eq!(canvas.inspect(cell(w.p[0].p)).0, m.name);
+    }
+    let get = |id| pack.get(id).unwrap();
+    let mut w = scene(4);
+    w.add(v(50., 55.), get("MoonInk"));
+    w.p[0].exposure = 0.42;
+    w.add(v(70., 55.), get("Wax"));
+    w.p[1].exposure = 0.4;
+    w.advance(None);
+    assert_eq!(
+        (w.p[0].kind, w.p[1].kind),
+        (get("DreamMist"), get("WaxMelt"))
+    );
+    w.add(v(71., 55.), Water);
+    w.add(v(90., 55.), get("MoonDust"));
+    w.add(v(91., 55.), Water);
+    let mut solver = fluid::Solver::new(w.size, false);
+    solver.react(&mut w.p, 1);
+    assert_eq!(w.p[1].kind, get("Wax"));
+    assert_eq!((w.p[3].kind, w.p[4].kind), (get("MoonInk"), get("MoonInk")));
+}
+
+#[test]
 fn wilds_heat_and_field_travel() {
     for (material, product) in [(Mud, Sand), (Resin, Burning), (Brine, Salt)] {
         let mut world = scene(4);

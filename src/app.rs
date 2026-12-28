@@ -10,9 +10,23 @@ mod editor;
 mod log;
 mod performance;
 mod progress;
+mod sample;
 mod settings;
 mod ui;
 use ui::*;
+static MATERIAL_WARNING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn load_materials() -> Result<(), String> {
+    let path = std::env::var_os("STRATA_ASSETS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "asset-pack".into())
+        .join("materials.json");
+    match std::fs::read_to_string(&path) {
+        Ok(data) => engine::materials::install(data.trim_start_matches('\u{feff}')),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
 pub fn arg(key: &str) -> bool {
     std::env::args().any(|s| s == key)
 }
@@ -34,6 +48,28 @@ pub fn init() {
         let exe = std::env::current_exe().expect("locate portable application");
         std::env::set_current_dir(exe.parent().expect("application directory"))
             .expect("open portable directory");
+    }
+    if let Err(e) = load_materials() {
+        eprintln!("Invalid materials.json: {e}");
+        if arg("--check-materials") {
+            std::process::exit(1);
+        }
+        let _ = MATERIAL_WARNING.set(format!(
+            "Bundled materials in use. Pack error: {}",
+            e.chars().take(65).collect::<String>()
+        ));
+    }
+    let pack = engine::materials::registry();
+    if arg("--check-materials") {
+        println!(
+            "{} materials ({} added)",
+            pack.materials().len(),
+            pack.extras().len()
+        );
+        for m in pack.extras() {
+            println!("  {}   {}   {:?}", m.id, m.name, m.phase);
+        }
+        std::process::exit(0);
     }
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
@@ -69,8 +105,13 @@ pub async fn sandbox() {
         paused = true
     }
     let mut radius = settings.live.brush as f32;
-    let mut page = tool_page(EXPERIMENTS[n - 1].1);
-    let mut selected = EXPERIMENTS[n - 1].1;
+    let mut selected = initial_tool(n);
+    let mut page = tool_page(selected);
+    let extras = engine::materials::registry().extras();
+    let page_count = PAGES.len() + extras.len().div_ceil(12);
+    if arg("--pack") && page_count > 3 {
+        page = 3;
+    }
     let max_scroll = EXPERIMENTS.len() - 5;
     let mut scroll = (n - 1).min(max_scroll);
     let mut wall = None;
@@ -235,7 +276,7 @@ pub async fn sandbox() {
                     n = k + 1;
                     settings.live.experiment = n;
                     w = scene(n);
-                    selected = EXPERIMENTS[k].1;
+                    selected = initial_tool(n);
                     page = tool_page(selected);
                     clock = Clock::default();
                     wall = None
@@ -312,18 +353,35 @@ pub async fn sandbox() {
                 wall = None
             }
         }
-        for (i, s) in ["Matter", "Alchemy", "Wilds"].iter().enumerate() {
-            if button(
-                Rect::new(20., 628. + 28. * i as f32, 114., 26.),
-                s,
-                i == page,
-                m,
-            ) {
+        let tabs = [
+            "Matter",
+            "Alchemy",
+            "Wilds",
+            if page_count > 4 { "Pack 1" } else { "Pack" },
+            "Pack 2",
+            "Pack 3",
+        ];
+        for (i, s) in tabs.iter().take(page_count).enumerate() {
+            let r = if page_count == 3 {
+                Rect::new(20., 628. + 28. * i as f32, 114., 26.)
+            } else {
+                let row = if page_count == 4 { 42. } else { 28. };
+                Rect::new(
+                    20. + (i % 2) as f32 * 58.,
+                    628. + row * (i / 2) as f32,
+                    56.,
+                    row - 2.,
+                )
+            };
+            if button(r, s, i == page, m) {
                 page = i
             }
         }
         let mut hint = EXPERIMENTS[n - 1].2;
-        for (i, k) in PAGES[page].into_iter().chain([6, 8, 7]).enumerate() {
+        if n == 21 && initial_tool(n) == 3 {
+            hint = "Restore the bundled Moon materials to try the still.";
+        }
+        for (i, k) in material_page(page).into_iter().chain([6, 8, 7]).enumerate() {
             let r = if i < 12 {
                 Rect::new(
                     142. + (i % 6) as f32 * 121.,
@@ -341,7 +399,7 @@ pub async fn sandbox() {
                 selected = k
             }
             if r.contains(m) {
-                hint = HINTS[k]
+                hint = tool_hint(k)
             }
         }
 
@@ -349,7 +407,9 @@ pub async fn sandbox() {
             editor.input(&mut w, pointer)
         }
         frame(Rect::new(20., 720., 960., 38.));
-        if w.overflow {
+        if let Some(message) = MATERIAL_WARNING.get() {
+            fit(message, Rect::new(29., 722., 935., 34.), 16, AMBER);
+        } else if w.overflow {
             text("Particle limit reached", 34., 729., 17, AMBER);
         } else {
             stamp(34., 732., [8, 0, 8, 8, 8, 8, 8], AMBER);
@@ -361,7 +421,7 @@ pub async fn sandbox() {
                 };
                 fit(&message, Rect::new(54., 722., 745., 34.), 16, LIGHT);
             } else {
-                text(hint, 60., 729., 16, LIGHT);
+                fit(hint, Rect::new(54., 722., 916., 34.), 16, LIGHT);
             }
         }
         blast_wait -= dt;
@@ -390,7 +450,7 @@ pub async fn sandbox() {
                 };
                 for j in 1..=steps {
                     let q = prev.lerp(pointer, j as f32 / steps as f32);
-                    w.paint(q, radius, BRUSH[active])
+                    w.paint(q, radius, brush(active))
                 }
                 if active == 6 {
                     blast_wait = 0.15
@@ -489,7 +549,13 @@ pub async fn sandbox() {
         }
     }
 }
-fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::Progress) -> bool {
+fn field_kit(
+    g: &mut Mine,
+    mouse: V,
+    tool: &mut usize,
+    progress: &mut progress::Progress,
+    shelf: &mut sample::Shelf,
+) -> bool {
     use crate::regions::{Region, REGIONS};
     draw_rectangle(0., 0., 1152., 648., color(0x060e19).with_alpha(0.74));
 
@@ -534,6 +600,22 @@ fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::
         16,
         DIM,
     );
+    let extras = engine::materials::registry().extras();
+    if !extras.is_empty() {
+        for (i, label) in ["Standard", "Pack"].into_iter().enumerate() {
+            if button(
+                Rect::new(795. + i as f32 * 114., 214., 111., 33.),
+                label,
+                shelf.open == (i == 1),
+                mouse,
+            ) {
+                shelf.open = i == 1;
+            }
+        }
+    }
+    if shelf.open {
+        return shelf.draw(mouse, tool, extras.len());
+    }
     let mut hovered = *tool;
     for (n, k) in FIELD_TOOLS.into_iter().enumerate() {
         let r = Rect::new(
@@ -554,7 +636,7 @@ fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::
     let hint = match hovered {
         23 => "Paint a permanent barrier. Only Erase can remove it.",
         8 => "Chip stone or split timber with the left button.",
-        _ => HINTS[hovered],
+        _ => tool_hint(hovered),
     };
     fit(hint, Rect::new(125., 548., 900., 34.), 18, LIGHT);
     false
@@ -593,6 +675,7 @@ pub async fn expedition(seed: u32) {
     let mut kick = None;
     let mut attacking = false;
     let mut kit = arg("--kit");
+    let mut shelf = sample::Shelf::new();
     let mut tool = 6usize;
     let mut paint_at = 0;
     let mut timber_stroke = false;
@@ -812,9 +895,9 @@ pub async fn expedition(seed: u32) {
                 if let Some(point) = aim.take() {
                     if g.world.tick >= paint_at && !down {
                         let near = (point - g.pos + v(0., 5.)).abs().cmple(v(9., 12.)).all();
-                        if !near || !matches!(BRUSH[tool], Tool::Paint(_)) {
-                            g.world.paint(point - g.origin, 5., BRUSH[tool]);
-                            timber_stroke = BRUSH[tool] == Tool::Paint(WOOD);
+                        if !near || !matches!(brush(tool), Tool::Paint(_)) {
+                            g.world.paint(point - g.origin, 5., brush(tool));
+                            timber_stroke = brush(tool) == Tool::Paint(WOOD);
                         }
                         paint_at = g.world.tick + 3;
                     }
@@ -870,7 +953,7 @@ pub async fn expedition(seed: u32) {
                 g.home()
             }
         }
-        if kit && field_kit(&mut g, m, &mut tool, &mut progress) {
+        if kit && field_kit(&mut g, m, &mut tool, &mut progress, &mut shelf) {
             kit = false;
             kick_mode = false;
             paint_at = 0;
@@ -878,6 +961,7 @@ pub async fn expedition(seed: u32) {
             attacking = false;
         }
         if kit
+            && !shelf.open
             && button(
                 Rect::new(579., 495., 439., 41.),
                 "Prefabs   /   Place a workshop design",
@@ -916,10 +1000,15 @@ pub async fn expedition(seed: u32) {
             16,
             DIM,
         );
-        let brush_hint = format!("Left  {}     Field kit  Change tool or travel", TOOLS[tool]);
+        let brush_hint = format!(
+            "Left  {}     Field kit  Change tool or travel",
+            tool_name(tool)
+        );
         let pause_hint;
         fit(
-            if kit {
+            if MATERIAL_WARNING.get().is_some() {
+                "Invalid materials.json   /   Using bundled materials"
+            } else if kit {
                 "Field kit open"
             } else if paused {
                 pause_hint = progress.pause_hint();
@@ -951,7 +1040,7 @@ pub async fn expedition(seed: u32) {
         }
         if !inside {
             fit(
-                if kick_mode { "Kick" } else { TOOLS[tool] },
+                if kick_mode { "Kick" } else { tool_name(tool) },
                 Rect::new(571., 656., 157., 27.),
                 17,
                 TEAL,

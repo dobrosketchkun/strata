@@ -1,4 +1,5 @@
 //! Particle materials, reactions, neighbor search and contact impulses.
+use crate::materials::{registry, Phase};
 use crate::{cell, v, Cell, V};
 use rapier2d::prelude::RigidBodyHandle;
 use rayon::prelude::*;
@@ -7,6 +8,7 @@ pub const LIMIT: usize = 60000;
 pub const DT: f32 = 1. / 180.;
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "&'static str")]
 pub enum Kind {
     Water,
     Sand,
@@ -35,7 +37,49 @@ pub enum Kind {
     Ash,
     Mud,
     Glow,
+    // Internal IDs assigned to pack entries at startup. Files store stable keys.
+    Pack1,
+    Pack2,
+    Pack3,
+    Pack4,
+    Pack5,
+    Pack6,
+    Pack7,
+    Pack8,
+    Pack9,
+    Pack10,
+    Pack11,
+    Pack12,
+    Pack13,
+    Pack14,
+    Pack15,
+    Pack16,
+    Pack17,
+    Pack18,
+    Pack19,
+    Pack20,
+    Pack21,
+    Pack22,
+    Pack23,
+    Pack24,
+    Pack25,
+    Pack26,
+    Pack27,
+    Pack28,
+    Pack29,
+    Pack30,
+    Pack31,
+    Pack32,
+    Pack33,
+    Pack34,
+    Pack35,
+    Pack36,
 }
+pub(crate) const EXTRA: [Kind; 36] = [
+    Pack1, Pack2, Pack3, Pack4, Pack5, Pack6, Pack7, Pack8, Pack9, Pack10, Pack11, Pack12, Pack13,
+    Pack14, Pack15, Pack16, Pack17, Pack18, Pack19, Pack20, Pack21, Pack22, Pack23, Pack24, Pack25,
+    Pack26, Pack27, Pack28, Pack29, Pack30, Pack31, Pack32, Pack33, Pack34, Pack35, Pack36,
+];
 pub const KINDS: [Kind; 27] = [
     Water, Sand, Oil, Fire, Smoke, Steam, Gas, Lava, Snow, Burning, Ore, Gold, Spore, Frost, Float,
     Spark, Elixir, Gel, Etch, Blood, Meat, Salt, Brine, Resin, Ash, Mud, Glow,
@@ -74,36 +118,6 @@ pub const COLORS: [u32; KINDS.len()] = [
     0xffbf38, 0xed789a, 0xffea42, 0xa2dc45, 0x97e5ff, 0xc697ff, 0xff624b, 0xff4db4, 0x24ce85,
     0xd7f345, 0xc21e39, 0xfa766c, 0xfff5dc, 0x64ded0, 0xee9033, 0x90909c, 0x96613e, 0xffdf6b,
 ];
-impl Kind {
-    pub fn grain(self) -> bool {
-        matches!(
-            self,
-            Sand | Snow | Ore | Gold | Spore | Frost | Float | Spark | Meat | Salt | Ash | Glow
-        )
-    }
-    fn air(self) -> bool {
-        matches!(self, Fire | Smoke | Steam | Gas)
-    }
-    pub fn hot(self) -> bool {
-        matches!(self, Fire | Burning | Lava)
-    }
-    fn mass(self) -> f32 {
-        match self {
-            Snow => 0.58,
-            Gold => 5.,
-            Lava => 2.1,
-            Oil | Burning => 0.68,
-            Blood => 1.06,
-            Ash => 0.55,
-            Brine => 1.24,
-            Resin => 0.93,
-            Mud => 1.65,
-            Meat => 1.35,
-            _ if self.grain() => 2.5,
-            _ => 1.,
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Particle {
     pub p: V,
@@ -115,13 +129,10 @@ pub struct Particle {
 }
 impl Particle {
     pub fn new(p: V, kind: Kind, t: f32) -> Self {
-        let life = match kind {
-            Fire => 1.6 + t * 1.2,
-            Steam => 9. + 6. * t,
-            Smoke => 24. + 14. * t,
-            Burning => 3. + 2. * t,
-            _ if kind.grain() => t * 0.06,
-            _ => 0.,
+        let life = match registry().properties(kind).lifetime {
+            Some([lo, hi]) => lo + t * (hi - lo),
+            None if kind.grain() => t * 0.06,
+            None => 0.,
         };
         Self {
             p,
@@ -132,40 +143,32 @@ impl Particle {
             exposure: 0.,
         }
     }
-    fn thermal(&mut self, i: usize) {
-        let e = self.exposure;
-        if matches!(self.kind, Fire | Smoke | Steam | Burning) {
-            self.life -= DT
+    fn transform(&mut self, into: Kind, i: usize) {
+        let original = self.kind;
+        // Stagger the lifetime of newly created vapors without consuming world RNG.
+        let t = (i.wrapping_mul(71) % 101) as f32 * 0.01;
+        let mut product = Self::new(self.p, into, t);
+        product.vel = self.vel;
+        if into.grain() {
+            product.life = (i % 7) as f32 * 0.01;
         }
-        let (m, life) = match self.kind {
-            Fire if self.life <= 0. || e > 0.12 => (Smoke, 24. + (i % 14) as f32),
-            Steam if self.life <= 0. => (Water, 0.),
-            Gas if e > 0.14 => (Fire, 1.6 + (i % 9) as f32 * 0.1),
-            Water | Blood if e > 0.75 => (Steam, 9. + (i % 7) as f32),
-            Brine if e > 0.8 => (Salt, 0.03),
-            Mud if e > 0.55 => (Sand, 0.03),
-            Resin if e > 0.45 => (Burning, 5. + (i % 23) as f32 * 0.1),
-            Meat if e > 1.4 => (Smoke, 16. + (i % 9) as f32),
-            Snow if e > 0.24 => (Water, 0.),
-            Oil if e > 0.3 => (Burning, 3. + (i % 21) as f32 * 0.1),
-            Burning if e > 0.55 => (Oil, 0.),
-            Burning if self.life <= 0. => (Smoke, 24. + (i % 14) as f32),
-            Lava if e > 0.65 => {
-                self.tag = 2;
-                (Sand, (i % 7) as f32 * 0.01)
-            }
-            Sand if self.tag == 1 && e > 0.85 => {
-                self.tag = 0;
-                (Fire, 2.)
-            }
-            _ => return,
-        };
-        if matches!(self.kind, Blood | Meat) {
-            self.tag = 0;
+        if original == Lava && into == Sand {
+            product.tag = 2;
         }
-        self.kind = m;
-        self.life = life;
-        self.exposure = 0.;
+        *self = product;
+    }
+    fn thermal(&mut self, i: usize, prop: &crate::materials::Properties) {
+        if prop.lifetime.is_some() {
+            self.life -= DT;
+        }
+        // Splinters are tagged sand produced by rigid timber fracture.
+        if self.kind == Sand && self.tag == 1 && self.exposure > 0.85 {
+            self.transform(Fire, i);
+        } else if let Some((_, into)) = prop.change.filter(|(after, _)| self.exposure > *after) {
+            self.transform(into, i);
+        } else if let Some(into) = prop.decay.filter(|_| self.life <= 0.) {
+            self.transform(into, i);
+        }
     }
 }
 #[derive(Clone, Copy)]
@@ -239,6 +242,7 @@ impl Solver {
         }
     }
     fn index(&mut self, p: &[Particle]) -> bool {
+        let physics = &registry().physics;
         let mut has_liquid = false;
         self.head.fill(usize::MAX);
         self.liquid.fill(0);
@@ -250,7 +254,7 @@ impl Solver {
             // Grain contacts use friction, not pressure. Mark the nine buckets
             // in which a grain could interact with this liquid before skipping
             // its density pass. Recompute for every substep, including splashes.
-            if !q.kind.grain() && !q.kind.air() && self.liquid[k] & 2 == 0 {
+            if physics[q.kind as usize].phase == Phase::Liquid && self.liquid[k] & 2 == 0 {
                 has_liquid = true;
                 for row in [k - self.stride, k, k + self.stride] {
                     self.liquid[row - 1] |= 1;
@@ -263,75 +267,51 @@ impl Solver {
         has_liquid
     }
     pub fn react(&mut self, p: &mut [Particle], cycle: usize) {
-        // Only these combinations have a reaction. A lone pocket of sparkpowder
-        // should not require a neighbor search for every grain in the world.
-        let mut present = 0u32;
-        for q in p.iter() {
-            present |= 1 << q.kind as u8;
+        let pack = registry();
+        let present = p.iter().fold(0u64, |mask, q| mask | q.kind.bit());
+        let mut active = 0;
+        for (i, &trigger) in pack.triggers.iter().enumerate() {
+            if trigger & present != 0 {
+                active |= 1u64 << i;
+            }
         }
-        let exists = |k: Kind| present & (1 << k as u8) != 0;
-        let heated = exists(Fire) || exists(Burning) || exists(Lava);
-        let reacts = |kind| match kind {
-            Sand => exists(Elixir),
-            Water => exists(Frost) || exists(Spore) || exists(Gel) || exists(Salt) || exists(Ash),
-            Snow => exists(Brine),
-            Salt | Ash => exists(Water),
-            Glow => exists(Oil),
-            Lava => exists(Frost),
-            Frost | Gel | Ore => heated,
-            Spore | Float | Etch => exists(Water),
-            Spark => exists(Water) || heated,
-            _ => false,
-        };
-        if !KINDS.iter().any(|&k| exists(k) && reacts(k)) {
+        if active & present == 0 {
             return;
         }
         self.index(p);
+        // Read the same neighborhood for all particles, then commit together.
         let mut out = vec![None; p.len()];
         parallel(&mut out, |i, result| {
             let q = p[i];
-            if !reacts(q.kind) {
+            if active & q.kind.bit() == 0 {
                 return;
             }
-            let mut bits = 0u32;
+            let mut bits = 0;
             neighbors(q.p, self.stride, &self.head, &self.next, |j| {
                 if i != j && q.p.distance_squared(p[j].p) < 3.61 {
-                    bits |= 1 << p[j].kind as u8
+                    bits |= p[j].kind.bit();
                 }
             });
-            let has = |k: Kind| bits & (1 << k as u8) != 0;
-            let hot = has(Fire) || has(Lava) || has(Burning);
-            let m = match q.kind {
-                Sand if q.tag == 0 && has(Elixir) => Ore,
-                Ore if hot => Gold,
-                Salt if has(Water) => Brine,
-                Water if has(Salt) => Brine,
-                Snow if has(Brine) => Water,
-                Ash if has(Water) => Mud,
-                Water if has(Ash) => Mud,
-                Glow if has(Oil) => Spark,
-                Water if has(Frost) => Snow,
-                Water if (has(Spore) || has(Gel)) && (i + cycle).is_multiple_of(3) => Gel,
-                Spore if has(Water) => Gel,
-                Gel if hot => Gas,
-                Float if has(Water) => Sand,
-                Frost if hot => Water,
-                Lava if has(Frost) => Sand,
-                Etch if has(Water) => Water,
-                Spark if has(Water) => Sand,
-                m => m,
-            };
-            *result = Some((m, hot))
+            for rule in &pack.rules[q.kind as usize] {
+                if bits & rule.near != 0
+                    && rule.tag.is_none_or(|tag| tag == q.tag)
+                    && i.wrapping_add(cycle).is_multiple_of(rule.every)
+                {
+                    *result = Some(rule.into);
+                    return;
+                }
+            }
+            if q.kind == Spark && bits & pack.hot != 0 {
+                *result = Some(Spark);
+            }
         });
-        for (i, (q, result)) in p.iter_mut().zip(out).enumerate() {
-            let Some((m, hot)) = result else { continue };
-            if q.kind != m {
-                q.tag = if q.kind == Lava { 2 } else { 0 };
-                q.kind = m;
-                q.life = if m.grain() { (i % 7) as f32 * 0.01 } else { 0. };
-                q.exposure = 0.
-            } else if m == Spark && hot {
-                q.exposure = 1.
+        for (i, (q, product)) in p.iter_mut().zip(out).enumerate() {
+            if let Some(into) = product {
+                if into == q.kind {
+                    q.exposure = 1.;
+                } else {
+                    q.transform(into, i);
+                }
             }
         }
     }
@@ -362,6 +342,8 @@ impl Solver {
             return impulses;
         }
         let [g, pressure, visc, friction, cohesion, wind] = params;
+        let physics = &registry().physics;
+        let water = &physics[Water as usize];
         for tile in &mut self.tiles {
             tile.clear()
         }
@@ -387,12 +369,14 @@ impl Solver {
                 near.density = 0.;
                 near.count = u8::MAX;
                 let k = q.p.x as usize / 2 + 1 + (q.p.y as usize / 2 + 1) * stride;
-                if q.kind.air() || (wind == 0. && self.liquid[k] == 0) {
+                if physics[q.kind as usize].phase == Phase::Gas
+                    || (wind == 0. && self.liquid[k] == 0)
+                {
                     return;
                 }
                 let mut count = 0;
                 let mut rho = 0.;
-                let mut water_only = q.kind == Water;
+                let mut water_only = q.kind == Water && water.heat == 0.;
                 neighbors(q.p, stride, head, next, |j| {
                     let d = q.p.distance_squared(p[j].p);
                     if d >= 4. {
@@ -405,7 +389,7 @@ impl Solver {
                         }
                         count += 1;
                     }
-                    if !p[j].kind.air() {
+                    if physics[p[j].kind as usize].phase != Phase::Gas {
                         let volume = if q.kind == Water && p[j].kind == Sand {
                             1.45
                         } else {
@@ -431,34 +415,15 @@ impl Solver {
             let forces = |i: usize, res: &mut (V, f32)| {
                 let q = p[i];
                 let (m, vel) = (q.kind, q.vel);
-                let mut acc = if m.air() {
-                    let rise = match m {
-                        Steam => 51.,
-                        Gas => 18.,
-                        Fire => 40.,
-                        _ => 32.,
-                    };
+                let a = &physics[m as usize];
+                let mut acc = if a.phase == Phase::Gas {
                     v(
                         wind * 1.6 + 14. * (q.p.y * 0.19 + q.life * 3. + i as f32 * 0.37).sin(),
-                        -rise,
-                    ) - vel * 2.3
-                } else if m == Float {
-                    v(wind * 0.25, -g * 0.75) - vel * 1.8
+                        -a.rise,
+                    )
                 } else {
-                    v(0., g)
-                        - vel
-                            * match m {
-                                Gel => 5.,
-                                Lava => 3.,
-                                Resin => 4.,
-                                Mud => 7.,
-                                Ash => 2.8,
-                                Snow => 2.,
-                                Sand | Blood => 0.75,
-                                Meat => 1.5,
-                                _ => 0.,
-                            }
-                };
+                    v(if m == Float { wind * 0.25 } else { 0. }, g * a.gravity)
+                } - vel * a.drag;
                 let (mut wet, mut fuel, mut heat) = (false, false, 0f32);
                 let liquid_force = |j: usize, n: V, r: f32, rel: V, mu: f32| {
                     let w = 1. - r * 0.5;
@@ -467,21 +432,27 @@ impl Solver {
                 };
                 let mut interact = |j: usize, d: V, d2: f32| {
                     let other = p[j];
-                    if m == Sand && other.kind == Sand && cohesion == 0. && d2 >= 1.08 * 1.08 {
+                    if m == Sand
+                        && other.kind == Sand
+                        && cohesion == 0.
+                        && a.cohesion == 0.
+                        && !a.wet
+                        && a.heat == 0.
+                        && d2 >= 1.08 * 1.08
+                    {
                         return;
                     }
                     let r = (d2 + 1e-8).sqrt();
                     let n = d / r;
                     let o = other.kind;
-                    if o.hot() {
-                        heat = heat.max(if o == Lava { 2.5 } else { 1. })
-                    }
-                    wet |= matches!(o, Water | Snow | Blood | Brine);
-                    fuel |= matches!(o, Oil | Gas | Resin);
-                    if m.air() {
+                    let b = &physics[o as usize];
+                    heat = heat.max(b.heat);
+                    wet |= b.wet;
+                    fuel |= b.fuel;
+                    if a.phase == Phase::Gas {
                         acc += n
                             * (2. - r)
-                            * if o.air() {
+                            * if b.phase == Phase::Gas {
                                 75.
                             } else if matches!(o, Sand | Water | Blood | Meat) {
                                 45.
@@ -490,7 +461,7 @@ impl Solver {
                             };
                         return;
                     }
-                    if o.air() {
+                    if b.phase == Phase::Gas {
                         return;
                     }
                     let rel = other.vel - vel;
@@ -500,8 +471,8 @@ impl Solver {
                             * (near[if m == Water { i } else { j }].density - 2.425).max(0.);
                         acc += (n * (0.72 * f * w + 1800. * (0.58 - r).max(0.))
                             + visc.min(14.) * w * rel)
-                            / m.mass()
-                    } else if m.grain() && o.grain() {
+                            / a.mass
+                    } else if a.phase == Phase::Grain && b.phase == Phase::Grain {
                         if r < 1.08 {
                             let normal = rel.dot(n);
                             let load = (18000. * (1.08 - r) + 32. * normal).max(0.);
@@ -509,25 +480,12 @@ impl Solver {
                             acc +=
                                 load * n + tan * (friction * load / (tan.length() + 0.01)).min(27.)
                         } else if r < 1.6 {
-                            let attraction = match (m, o) {
-                                (Snow, Snow) => 34.,
-                                (Meat, Meat) => 170.,
-                                _ => 0.,
-                            };
+                            let attraction = if m == o { a.cohesion } else { 0. };
                             acc -= n * (cohesion + attraction)
                         }
                     } else {
-                        let mu = visc
-                            + if matches!(m, Mud | Resin) || matches!(o, Mud | Resin) {
-                                28.
-                            } else if matches!(m, Lava | Gel) || matches!(o, Lava | Gel) {
-                                18.
-                            } else if m == Blood || o == Blood {
-                                6.
-                            } else {
-                                0.
-                            };
-                        acc += liquid_force(j, n, r, rel, mu) / m.mass()
+                        let mu = visc + a.viscosity.max(b.viscosity);
+                        acc += liquid_force(j, n, r, rel, mu) / a.mass
                     }
                 };
                 if let Some(ids) = near.get(i).and_then(Neighborhood::contacts) {
@@ -537,7 +495,9 @@ impl Solver {
                             let j = j as usize;
                             let d = q.p - p[j].p;
                             let r = (d.length_squared() + 1e-8).sqrt();
-                            acc += liquid_force(j, d / r, r, p[j].vel - vel, visc) / Water.mass();
+                            acc +=
+                                liquid_force(j, d / r, r, p[j].vel - vel, visc + water.viscosity)
+                                    / water.mass;
                         }
                     } else {
                         for &j in ids {
@@ -557,23 +517,19 @@ impl Solver {
                         }
                     });
                 }
-                if wind != 0. && !m.air() {
+                if wind != 0. && a.phase != Phase::Gas {
                     acc.x += wind * (2.2 - near[i].density).max(0.)
                 }
                 if m == Fire && fuel {
                     acc += v(0., 44.) - vel * 12.
                 }
-                let rate = if m.hot() {
+                let rate = if a.heat > 0. {
                     if wet {
                         1.
                     } else {
                         -0.25
                     }
-                } else if matches!(
-                    m,
-                    Oil | Water | Snow | Gas | Blood | Meat | Brine | Mud | Resin
-                ) || (m == Sand && q.tag == 1)
-                {
+                } else if a.change.is_some() || (m == Sand && q.tag == 1) {
                     if heat > 0. {
                         heat
                     } else {
@@ -593,9 +549,15 @@ impl Solver {
                     let i = offset + local;
                     let (dv, e) = self.delta[i];
                     q.exposure = e;
-                    q.thermal(i);
+                    q.thermal(i, &physics[q.kind as usize]);
                     let m = q.kind;
-                    let radius = 0.51 + if m.grain() { q.life } else { 0. };
+                    let props = &physics[m as usize];
+                    let radius = 0.51
+                        + if props.phase == Phase::Grain {
+                            q.life
+                        } else {
+                            0.
+                        };
                     q.vel = (q.vel + dv).clamp_length_max(125.);
                     q.p += q.vel * DT;
                     let (x, y) = cell(q.p.clamp(V::ZERO, self.size - V::ONE) / 5.);
@@ -619,7 +581,7 @@ impl Solver {
                                 let rel = q.vel - b.vel;
                                 let speed = (-rel.dot(n)).max(0.);
                                 let mut change = speed * n;
-                                if m.grain() {
+                                if props.phase == Phase::Grain {
                                     let tan = rel + change;
                                     change -=
                                         tan * (friction * speed / (tan.length() + 0.001)).min(1.)
@@ -630,9 +592,9 @@ impl Solver {
                                         impulses.push((
                                             owner,
                                             -change
-                                                * if m.grain() {
-                                                    m.mass()
-                                                } else if m.air() {
+                                                * if props.phase == Phase::Grain {
+                                                    props.mass
+                                                } else if props.phase == Phase::Gas {
                                                     0.01
                                                 } else {
                                                     1.

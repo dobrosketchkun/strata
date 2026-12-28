@@ -83,6 +83,13 @@ impl Page {
         lz4_flex::compress_prepend_size(&bytes)
     }
     fn decode(bytes: &[u8], size: Cell) -> io::Result<Self> {
+        Self::decode_with(bytes, size, None)
+    }
+    fn decode_with(
+        bytes: &[u8],
+        size: Cell,
+        extras: Option<&[Option<fluid::Kind>]>,
+    ) -> io::Result<Self> {
         let area = (size.0 * size.1) as usize;
         let raw = save::unpack(bytes, area + LIMIT * 26)?;
         if raw.len() < area
@@ -95,9 +102,24 @@ impl Page {
         for b in raw[area..].as_chunks::<26>().0 {
             let f = |k: usize| f32::from_le_bytes(b[k..k + 4].try_into().unwrap());
             let q = Particle {
-                kind: *KINDS
-                    .get(b[0] as usize)
-                    .ok_or_else(|| save::invalid("invalid particle kind"))?,
+                kind: if let Some(&k) = KINDS.get(b[0] as usize) {
+                    k
+                } else if let Some(map) = extras {
+                    map.get(b[0] as usize - KINDS.len())
+                        .ok_or_else(|| save::invalid("invalid material index"))?
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::Unsupported,
+                                "Restore the material pack used for this expedition.",
+                            )
+                        })?
+                } else {
+                    engine::materials::registry()
+                        .materials()
+                        .get(b[0] as usize)
+                        .ok_or_else(|| save::invalid("invalid particle kind"))?
+                        .kind
+                },
                 tag: b[1],
                 p: v(f(2), f(6)),
                 vel: v(f(10), f(14)),

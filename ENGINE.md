@@ -38,6 +38,26 @@ strata-engine = { path = "../engine" }
 
 `World::with_options` selects different terrain, smoke, player and blast behavior. Expedition's [configuration](src/mine.rs) enables cached terrain tiles. Tiles must divide the world exactly. After shifting the active window, the host supplies the new terrain and calls `rebuild_shifted` with the displacement of the old cells in local coordinates. The host owns the offscreen world.
 
+## Material registry
+
+The [headless registry](engine/src/materials.rs) parses [materials.json](engine/materials.json). A host can validate a candidate with `Registry::parse`. Call `materials::install` once at startup before using any materials. Without an explicit installation the first lookup selects the bundled file. A process uses one immutable registry shared by all worlds and workers.
+
+```rust
+use strata_engine::{materials, World};
+
+fn make_world(json: &str) -> Result<World, String> {
+    materials::install(json)?;
+    let ink = materials::registry().get("MoonInk").ok_or("Missing MoonInk")?;
+    let mut world = World::new((96, 64), 37);
+    world.fill(10, 5, 16, 12, ink);
+    Ok(world)
+}
+```
+
+The solver looks up compact numeric properties by particle kind. Contact rules compile to ordered rows with 64-bit neighbor masks. A presence mask skips the grid search when no pair can react. Contacts read the old state and apply products together every fourth tick. Heat and timed phase changes run at the solver's 180 Hz substep rate. Products keep position and velocity and receive fresh lifetime, exposure and tag values. The [pack guide](README.md#material-packs) describes fields, limits and the Rust behaviors retained for specific materials.
+
+Use `kind.material()` for live art and names. The original `fluid::KINDS`, `NAMES` and `COLORS` arrays describe the 27 stock entries. Iterate `materials::registry().materials()` for the full active set. Numeric slots are internal. Workshop JSON records a stable key including phase for added particles. Expedition archives keep the original 27 byte values and an optional table for additional keys. On load, the reader translates both active and dormant pages. A missing material in use returns an unsupported-format error, preserving the checkpoint and backup. Unused entries may be removed.
+
 ## Authoring and reuse
 
 The [blueprint module](engine/src/blueprint.rs) captures a whole lab scene or a rectangular selection. The [Workshop](README.md#workshop) provides mouse editing, file storage, undo and a temporary playtest. Expedition reads the same parts and scenes from its Field kit.
@@ -166,6 +186,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 4 | **Performance tools.** Both applications have a live monitor. Expedition has uncapped and paced CPU benchmarks. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
 | 5 | **Presentation and distribution.** Animated asset packs, persistent preferences and portable Windows builds are available. Sound is opt-in for developers. | Extract the ZIP on a clean computer, launch both apps and edit a creature's poses without rebuilding. |
 | 6 | **Background checkpoints.** Expedition supports timed saves and preserves heat in dormant chunks. | Revisit and edit a chunk while saving. Confirm that the earlier checkpoint still has the original material and heat. Close during another save and restore the latest state. |
+| 7 | **Material packs.** Physics, contact reactions and thermal transitions can be edited in JSON. | Add a grain and a reaction, try them in both previews, then reorder the pack and recover the material in a saved dormant chunk. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

@@ -54,7 +54,7 @@ impl Log {
                     }
                     let name = match fuel {
                         Fuel::Timber => "Timber",
-                        Fuel::Particle(k) => fluid::NAMES[*k as usize],
+                        Fuel::Particle(k) => &k.material().name,
                     };
                     (format!("{name} ignited"), AMBER)
                 }

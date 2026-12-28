@@ -1,7 +1,7 @@
 mod lighting;
 use crate::props::PropArt;
 use crate::{
-    fluid::{Kind::*, COLORS, NAMES},
+    fluid::{Kind::*, COLORS},
     mine::Mine,
     regions::{Region, Region::*},
     world::World,
@@ -86,7 +86,7 @@ impl Canvas {
             46 => "Burning oil glob",
             47 => "Impact link",
             48 => "Impact switch",
-            id => NAMES[(id - PARTICLE_ID) as usize],
+            id => &engine::materials::registry().materials()[(id - PARTICLE_ID) as usize].name,
         };
         (name, self.rgb[i])
     }
@@ -362,6 +362,8 @@ impl Canvas {
                 }
             }
         }
+        let materials = engine::materials::registry().materials();
+        let water = materials[Water as usize].color;
         for q in &w.p {
             if q.kind == Water {
                 if let Some(k) = self.index(cell(q.p - xy(offset))) {
@@ -380,10 +382,10 @@ impl Canvas {
                         && self.wet[k + width - 1]
                         && self.wet[k + width + 1]))
             {
-                self.rgb[k] = if bg.is_some() {
+                self.rgb[k] = if bg.is_some() && water == COLORS[Water as usize] {
                     0x13739e
                 } else {
-                    tint(COLORS[Water as usize], ((k * 17) % 29) as f32 - 14.)
+                    tint(water, ((k * 17) % 29) as f32 - 14.)
                 };
                 self.ids[k] = PARTICLE_ID + Water as u8
             }
@@ -395,6 +397,13 @@ impl Canvas {
                     != match m {
                         Gas | Steam | Smoke => 0,
                         Sand | Meat => 2,
+                        _ if (m as usize) >= fluid::KINDS.len() => {
+                            match materials[m as usize].phase {
+                                engine::materials::Phase::Gas => 0,
+                                engine::materials::Phase::Grain => 2,
+                                engine::materials::Phase::Liquid => 1,
+                            }
+                        }
                         _ => 1,
                     }
                 {
@@ -413,19 +422,19 @@ impl Canvas {
                         0x452020,
                         (q.exposure / 1.4).min(1.),
                     ),
-                    _ => COLORS[m as usize],
+                    _ => materials[m as usize].color,
                 };
-                if m == Water && bg.is_some() {
+                if m == Water && bg.is_some() && water == COLORS[Water as usize] {
                     c = if k >= width && !self.wet[k - width] {
                         0x67e0e6
                     } else {
                         0x1989b3
                     }
                 }
-                if m == Oil {
+                if m == Oil && c == COLORS[Oil as usize] {
                     c += ((q.exposure * 210.).min(65.) as u32) << 16
                 }
-                if matches!(m, Fire | Burning) {
+                if matches!(m, Fire | Burning) && c == COLORS[m as usize] {
                     c = 0xff0038 + ((95 + (q.life * 260.) as u32 % 139) << 8)
                 }
                 c = tint(c, ((i * 17) % 29) as f32 - 14.);

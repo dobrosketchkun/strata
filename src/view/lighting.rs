@@ -60,6 +60,7 @@ impl LightMap {
         let pulse = light(134., 30., 6.) * (0.65 + 0.3 * (t * 0.5).sin());
         let flame = light(155., 60., 9.) * (0.91 + 0.09 * (t * 0.42).sin());
         let mut active = false;
+        let materials = engine::materials::registry().materials();
         for (y, row) in ids.chunks_exact(width).enumerate() {
             for (x, &id) in row.iter().enumerate() {
                 if id == AIR {
@@ -81,6 +82,14 @@ impl LightMap {
                     LAVA => light(178., 42., 5.),
                     DUST => light(92., 64., 13.),
                     ELIXIR => light(82., 8., 63.),
+                    id if id >= PARTICLE_ID => {
+                        let glow = materials[(id - PARTICLE_ID) as usize].glow;
+                        if glow == 0 {
+                            continue;
+                        }
+                        let [_, r, g, b] = glow.to_be_bytes();
+                        light(r as f32, g as f32, b as f32)
+                    }
                     _ => continue,
                 };
                 self.emit(i, color);

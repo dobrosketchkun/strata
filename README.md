@@ -38,6 +38,42 @@ For example, try this two-frame idle clip for the Razorwing. Use layer names fro
 
 Run `expedition.bat --test` to export `target/previews/creatures.png`. Each row shows one species in idle, two moving poses, windup, attack and recoil.
 
+## Material packs
+
+Try `run.bat --scene 21` for the Moon still or `expedition.bat --kit --pack` for the test tank. The shipped pack adds moon dust, moon ink, dream mist, star salt, wax beads and molten wax. Heat the beads, then cool the melt with water.
+
+Edit `asset-pack/materials.json` beside the portable executables. In a source checkout, copy [the bundled file](engine/materials.json) to `asset-pack/materials.json` beside the launchers. Both apps also accept a directory via `STRATA_ASSETS`. Restart after editing. Run `run.bat --check-materials` from a source checkout to validate the file and list the extra materials. An invalid file shows a warning in the previews and falls back to bundled definitions.
+
+### Add a particle
+
+Append this object to the `materials` array, separating entries with commas.
+
+```json
+{"id":"Coral","name":"Coral sand","color":"ff706b","phase":"grain","mass":2.7,"drag":1.4,"cohesion":12,"hint":"Try water to turn this sand to gold."}
+```
+
+Append this rule to `reactions` and restart. In Expedition, hover over **Coral sand** in **Field kit → Pack**, then click **Water**. The sand turns to gold and the water remains.
+
+```json
+{"from":"Coral","near":"Water","into":"Gold"}
+```
+
+Keep all 27 built-in IDs and their phases. Version 1 allows up to 36 additional materials total, including the six examples, and 512 contact rules. Each ID must be unique, with 1–40 ASCII letters, digits or underscores. Keep display names within 14 characters and optional hints within 96. Colors use six hexadecimal digits. An optional `glow` uses the same format for emitted light.
+
+| Property | Meaning |
+| --- | --- |
+| `phase` | `grain` uses granular friction, `liquid` uses fluid pressure and `gas` drifts through the air. |
+| `mass`, `drag` | Required. Mass 0.1–20 scales fluid acceleration and grain impacts. Gases use a separate force model. Drag 0–40 damps velocity. |
+| `gravity`, `rise` | Gravity multiplier −3 to 3 for liquids and grains, default 1. Gases require vertical acceleration `rise` from −160 to 160. Positive rises. |
+| `viscosity`, `cohesion` | Additional fluid viscosity 0–80. Like grains attract with cohesion 0–200. Both default to zero. |
+| `heat`, `wet`, `fuel` | Heat strength 0–8, default 0. Wet neighbors cool hot particles. Fuel holds flames near the surface. Both flags default to false. |
+| `heated`, `quenched` | Use `{"after":0.5,"into":"Steam"}`. A cool material accumulates the strongest adjacent heat per second. A hot one accumulates one unit per second of wet contact. Thresholds range from 0.01 to 600. Exposure falls when contact ends. |
+| `lifetime`, `decay` | For liquids and gases, set a range in seconds such as `[3,6]` within 0.05–1000. Set `decay` to a product ID or omit it to let the particle disappear. |
+
+Contact rules inspect neighbors within 1.9 pixels every four simulation ticks. The first matching rule for a particle wins. Both sides see the same original state. Add a reverse rule to change both reactants. Use `"$hot"` for any heating neighbor. Optional `every` (1–10000) staggers conversion across particles and cycles. Optional `tag` (0–7) filters the source, for example `0` excludes splinters and rubble from ordinary sand reactions.
+
+Keep your material file with your saves. Reordering entries is safe. Restore missing IDs with their original phase before opening a world or design that uses them. Changing properties applies the new physics to existing particles. Special behaviors including corrosion, sparkpowder explosions and timber fracture still use Rust code.
+
 ## Build a portable ZIP
 
 From a Windows x64 Rust MSVC development environment, run this command at the project root. It sets the execution policy for just this PowerShell process.
@@ -65,7 +101,7 @@ cargo doc --locked -p strata-engine --no-deps --open
 
 ## Matter Lab
 
-Select one of 20 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy and Wilds and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
+Select one of 21 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy, Wilds and Pack and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
 
 Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sand and heat the resulting ore. Point at a pixel to inspect its material. **Wilds** includes blood, meat, burning oil and six new materials.
 
@@ -91,6 +127,7 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 | 18 · Steam balance | Rising steam pushes up the left bell. Watch the pointer move across the 10° marks. Add steam under the right bell as the first charge condenses. |
 | 19 · Impact sluice | A falling stone strikes the switch on the right. The hatch under the water tank drops open. Remove the stone before testing to keep the tank full. |
 | 20 · Light gates | Click the striped plugs with Erase to pour lava, sun dust and elixir into separate pools. Watch the light move down the chutes. |
+| 21 · Moon still | Add moon dust to water. Heat the ink with fire and watch the mist turn into glowing star salt. Try mixing the salt with oil. |
 
 Try `run.bat --scene 17 --paused` or `run.bat --scene 18 --paused`. Both machines use breakable timber on a free-turning axle. Chisel off a paddle or puncture a bell to change how it runs. Cut through the center of the brass hub to release it. The steam balance starts with a finite charge of vapor and uses the force of rising particles.
 
@@ -129,7 +166,7 @@ The library reads versioned JSON files from `workshop/` in the launch directory.
 
 ## The Sump
 
-Click **Field kit** at the lower left to pause and travel or select any of the lab's 27 particle types and its building and editing tools. Hold left click to use your selection. Click **Blast** to return to combat. Launch with `expedition.bat --kit` to open the menu immediately.
+Click **Field kit** at the lower left to pause and travel or select any of the Lab's 33 particle types and its building and editing tools. **Standard** includes the original 27 particles and Prefabs. **Pack** shows the extra materials. Hover over a pack material, then click Water, Fire or Oil to test it in a separate tank. Click the material itself to equip it. Hold left click to paint. Click **Blast** to return to combat. Launch with `expedition.bat --kit --pack` to start in the test tank.
 
 The mine is continuous. Fly up the winding shaft above the landing to reach daylight, or drop through the bridge to find the lower regions. Travel buttons restore health and keep changes to the world. The table gives the first travel destinations relative to the landing.
 

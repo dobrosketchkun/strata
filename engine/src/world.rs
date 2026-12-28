@@ -485,12 +485,14 @@ impl World {
         let mut hot = Cells::new();
         let mut wet = Cells::new();
         let mut fuel = vec![];
+        let pack = crate::materials::registry();
         for q in &self.p {
             let c = cell(q.p / 4.);
-            if q.kind.hot() {
+            let prop = pack.properties(q.kind);
+            if prop.heat > 0. {
                 hot.insert(c);
             }
-            if matches!(q.kind, Water | Blood | Brine) {
+            if prop.wet && q.kind != Snow {
                 wet.insert(c);
             }
             if q.kind == Burning {
@@ -683,15 +685,12 @@ impl World {
             self.cut(p, 16., Blast)
         }
         timer.split(|t| &mut t.rigid);
-        if self.tick.is_multiple_of(4)
-            && self.p.iter().any(|q| {
-                (Kind::Ore as u8..=Kind::Etch as u8).contains(&(q.kind as u8))
-                    || matches!(q.kind, Kind::Salt | Kind::Brine | Kind::Ash | Kind::Glow)
-            })
-        {
+        if self.tick.is_multiple_of(4) {
             self.react()
         }
-        self.p.retain(|q| q.kind != Kind::Smoke || q.life > 0.);
+        let pack = crate::materials::registry();
+        self.p
+            .retain(|q| q.life > 0. || pack.properties(q.kind).lifetime.is_none());
         if self.tick.is_multiple_of(12) {
             self.combustion()
         }

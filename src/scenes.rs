@@ -87,9 +87,65 @@ pub const FIELD_TOOLS: [usize; BRUSH.len()] = [
     28, 29, 30, 31, 32, 6, 8, 7,
 ];
 pub fn tool_page(k: usize) -> usize {
+    if k >= BRUSH.len() {
+        return PAGES.len() + (k - BRUSH.len()) / 12;
+    }
     PAGES.iter().position(|p| p.contains(&k)).unwrap_or(0)
 }
-pub const EXPERIMENTS: [(&str, usize, &str); 20] = [
+pub fn brush(index: usize) -> Tool {
+    BRUSH
+        .get(index)
+        .copied()
+        .unwrap_or_else(|| Pour(engine::materials::registry().extras()[index - BRUSH.len()].kind))
+}
+pub fn tool_name(index: usize) -> &'static str {
+    match brush(index) {
+        Pour(kind) => &kind.material().name,
+        _ => TOOLS[index],
+    }
+}
+pub fn tool_hint(index: usize) -> &'static str {
+    if let Pour(kind) = brush(index) {
+        let hint = &kind.material().hint;
+        if !hint.is_empty() {
+            return hint;
+        }
+    }
+    HINTS
+        .get(index)
+        .copied()
+        .unwrap_or("Paint this material with the left mouse button.")
+}
+pub fn material_page(page: usize) -> [usize; 12] {
+    if let Some(tools) = PAGES.get(page) {
+        return *tools;
+    }
+    let mut tools = [0, 3, 2, 12, 17, 10, 1, 11, 27, 13, 9, 23];
+    let first = (page - PAGES.len()) * 12;
+    let count = engine::materials::registry()
+        .extras()
+        .len()
+        .saturating_sub(first)
+        .min(12);
+    tools.rotate_right(count);
+    for (i, tool) in tools[..count].iter_mut().enumerate() {
+        *tool = BRUSH.len() + first + i;
+    }
+    tools
+}
+pub fn initial_tool(n: usize) -> usize {
+    if n == 21 {
+        if let Some(i) = engine::materials::registry()
+            .extras()
+            .iter()
+            .position(|m| m.id == "MoonDust")
+        {
+            return BRUSH.len() + i;
+        }
+    }
+    EXPERIMENTS[n - 1].1
+}
+pub const EXPERIMENTS: [(&str, usize, &str); 21] = [
     (
         "Breakwater",
         6,
@@ -189,6 +245,11 @@ pub const EXPERIMENTS: [(&str, usize, &str); 20] = [
         "Light gates",
         7,
         "Erase the striped plugs to release lava, sun dust and elixir over the water.",
+    ),
+    (
+        "Moon still",
+        3,
+        "Add moon dust to the water on the left. Heat the purple ink with fire to grow star salt.",
     ),
 ];
 pub const PARAMS: [(&str, f32, f32); 6] = [
@@ -564,6 +625,27 @@ pub fn scene(n: usize) -> World {
         18 => steam_balance(&mut w),
         19 => impact_sluice(&mut w),
         20 => light_gates(&mut w),
+        21 => {
+            // Open mixing vat, heated still and a cool receiver for falling crystals.
+            w.rect(12, 65, 5, 99, WALL);
+            w.rect(12, 164, 296, 5, WALL);
+            w.rect(103, 65, 5, 99, WALL);
+            w.rect(204, 80, 5, 84, WALL);
+            w.rect(303, 24, 5, 140, WALL);
+            w.rect(118, 20, 190, 5, WALL);
+            w.rect(118, 25, 5, 19, WALL);
+            w.fill(19, 119, 82, 43, Water);
+            let pack = engine::materials::registry();
+            if let Some(ink) = pack.get("MoonInk") {
+                w.fill(110, 125, 92, 37, ink);
+            }
+            if let Some(mist) = pack.get("DreamMist") {
+                w.fill(217, 34, 78, 25, mist);
+            }
+            if let Some(salt) = pack.get("StarSalt") {
+                w.fill(225, 151, 62, 10, salt);
+            }
+        }
         _ => panic!("invalid scene"),
     };
     w.release();

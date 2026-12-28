@@ -7,6 +7,8 @@ MATTER LAB
 Pick an experiment on the right. Scroll for more. Select a material along
 the bottom and paint with the left mouse button. Right-drag to chisel.
 Try the Impact sluice or the Waterwheel. Click Editor to build a design.
+Experiment 21 is the Moon still. Mix moon dust and water, heat the ink
+with fire and watch the mist fall back as star salt.
 
 EXPEDITION
 Walk with A and D. Rise with W and descend with S. Hold the right mouse
@@ -20,6 +22,17 @@ The sliders button near the frame rate opens settings and pauses the world.
 Apply keeps changes. The Lab remembers brush size and experiment. Expedition
 remembers zoom for new runs. A saved run keeps its own camera zoom.
 Set Autosave to Off, 2 min or 5 min. Turning it off still saves on exit.
+
+MATERIALS
+Choose Pack in the Lab or Field kit. Hover over a material in the Field
+kit and click Water, Fire or Oil to test it in a separate miniature tank.
+Click the material itself to paint with it in your expedition.
+Edit asset-pack/materials.json with the apps closed. Keep the original
+27 material IDs. Copy a pack entry, give it a unique ID and change its
+properties. Add rules under reactions. A rule transforms the "from"
+particle when it is near the named neighbor. Order matters.
+Keep your pack with your saves. Reordering entries is safe. Removing an
+ID or changing its phase can make a saved world or design unavailable.
 
 PORTABLE FILES
 Settings, saves and Workshop designs live beside the executables in

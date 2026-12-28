@@ -56,6 +56,8 @@ struct Body {
 #[derive(Serialize, Deserialize)]
 struct State {
     seed: u32,
+    #[serde(default)]
+    material_keys: Vec<String>,
     anchor: Cell,
     pages: Vec<Cell>,
     tick: usize,
@@ -113,6 +115,14 @@ impl State {
             .collect();
         Self {
             seed: g.seed,
+            material_keys: engine::materials::registry()
+                .extras()
+                .iter()
+                .map(|m| {
+                    let key: &'static str = m.kind.into();
+                    key.to_owned()
+                })
+                .collect(),
             anchor: key(g.origin),
             pages,
             tick: w.tick,
@@ -390,17 +400,38 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
     let mut state: State = serde_json::from_slice(&unpack(&bytes, MAX_MANIFEST)?)
         .map_err(|e| invalid(&e.to_string()))?;
     state.validate(seed)?;
+    // Only reject a missing material if this save actually contains it.
+    // Reordering definitions must never silently reinterpret dormant particles.
+    let extras: Vec<_> = std::mem::take(&mut state.material_keys)
+        .into_iter()
+        .map(|key| {
+            fluid::Kind::try_from(key)
+                .ok()
+                .filter(|k| (*k as usize) >= KINDS.len())
+        })
+        .collect();
+    let remap = extras
+        .iter()
+        .enumerate()
+        .any(|(i, k)| k.map(|k| k as usize) != Some(KINDS.len() + i));
     let pages = std::mem::take(&mut state.pages);
     let window = read_block(&mut input, (SIZE.0 * SIZE.1) as usize + LIMIT * 26)?;
-    let mut g = state.restore(Page::decode(&window, SIZE)?)?;
+    let mut g = state.restore(Page::decode_with(&window, SIZE, Some(&extras))?)?;
     let mut seen = g.active.clone();
     for k in pages {
         if !seen.insert(k) {
             return Err(invalid("duplicate chunk"));
         }
         let bytes = read_block(&mut input, AREA + LIMIT * 26)?;
-        Page::decode(&bytes, (CW, CH))?;
-        g.cache.insert(k, bytes);
+        let page = Page::decode_with(&bytes, (CW, CH), Some(&extras))?;
+        g.cache.insert(
+            k,
+            if remap {
+                Page::encode(&page.cells, &page.p)
+            } else {
+                bytes
+            },
+        );
         g.cache.trim(usize::MAX)?;
     }
     if input.read(&mut [0])? != 0 {
@@ -644,6 +675,56 @@ mod tests {
         assert!(g.shift(HOME));
         assert_eq!(g.world.heat, HashMap::from(samples));
         assert!(g.frozen_heat.is_empty());
+    }
+
+    #[test]
+    fn custom_particle_keys_survive_reordering_and_missing_packs_refuse_to_open() {
+        let pack = engine::materials::registry();
+        let ink = pack.get("MoonInk").unwrap();
+        let wax = pack.get("WaxMelt").unwrap();
+        let mut g = Mine::new(37);
+        g.world.add(v(317., 100.), ink);
+        g.travel(Region::Caldera);
+        g.world.add(v(315., 72.), wax);
+        let mut snapshot = Snapshot::capture(&g);
+        // Simulate a writer using the opposite numeric order of the two liquids.
+        let index = |k: fluid::Kind| k as usize - KINDS.len();
+        snapshot.state.material_keys.swap(index(ink), index(wax));
+        let mut bytes = Vec::new();
+        write_snapshot(snapshot, &mut bytes).unwrap();
+        let mut restored = read_archive(&bytes[..], 37).unwrap();
+        assert_eq!(restored.world.p.last().unwrap().kind, ink);
+        restored.home();
+        assert!(restored
+            .world
+            .p
+            .iter()
+            .any(|q| q.kind == wax && q.p.distance(v(317., 100.)) < 0.1));
+
+        let mut snapshot = Snapshot::capture(&g);
+        snapshot.state.material_keys[index(ink)] = "Missing:Liquid".into();
+        bytes.clear();
+        write_snapshot(snapshot, &mut bytes).unwrap();
+        assert!(matches!(read_archive(&bytes[..],37),Err(e) if e.kind() == ErrorKind::Unsupported));
+    }
+
+    #[test]
+    fn classic_checkpoint_without_pack_table_loads() {
+        let mut bytes = Vec::new();
+        let g = Mine::new(37);
+        let state = State::capture(&g, vec![]);
+        let mut old = serde_json::to_value(state).unwrap();
+        old.as_object_mut().unwrap().remove("material_keys");
+        bytes.extend(MAGIC);
+        bytes.extend(VERSION.to_le_bytes());
+        write_block(
+            &mut bytes,
+            &lz4_flex::compress_prepend_size(&serde_json::to_vec(&old).unwrap()),
+        )
+        .unwrap();
+        write_block(&mut bytes, &Page::encode(&g.world.cells, &g.world.p)).unwrap();
+        let restored = read_archive(&bytes[..], 37).unwrap();
+        assert_eq!(restored.world.p.len(), g.world.p.len());
     }
 
     #[test]

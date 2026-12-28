@@ -16,6 +16,7 @@ pub mod blueprint;
 pub mod events;
 pub use events::{Command, Event, Fuel, ObjectId};
 pub mod fluid;
+pub mod materials;
 pub mod profile;
 pub mod props;
 pub mod solids;

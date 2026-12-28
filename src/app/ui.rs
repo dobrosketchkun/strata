@@ -1,7 +1,7 @@
 //! Shared pixel controls for the desktop lab and expedition.
 use crate::{
-    fluid::{Kind, COLORS},
-    scenes::{BRUSH, TOOLS},
+    fluid::Kind,
+    scenes::{brush, tool_name},
     view::color,
     world::Tool,
     *,
@@ -100,7 +100,7 @@ pub(super) fn logo(x: f32, y: f32) {
 pub(super) fn tool_button(r: Rect, k: usize, on: bool, m: V) -> bool {
     use Kind::*;
     let pressed = face(r, on, m);
-    let icon = match BRUSH[k] {
+    let icon = match brush(k) {
         Tool::Pour(Water | Blood | Oil | Resin | Brine | Elixir) => [8, 8, 28, 62, 58, 62, 28],
         Tool::Pour(Fire | Burning | Lava) => [4, 12, 26, 58, 119, 119, 42],
         Tool::Pour(Smoke | Gas | Steam) => [0, 36, 18, 36, 72, 36, 0],
@@ -111,6 +111,11 @@ pub(super) fn tool_button(r: Rect, k: usize, on: bool, m: V) -> bool {
         Tool::Pour(Float) => [8, 28, 62, 107, 8, 0, 8],
         Tool::Pour(Glow) => [8, 42, 28, 119, 28, 42, 8],
         Tool::Pour(Ore | Gold) => [28, 54, 99, 65, 34, 20, 8],
+        Tool::Pour(kind) => match kind.material().phase {
+            engine::materials::Phase::Grain => [8, 0, 8, 34, 20, 42, 119],
+            engine::materials::Phase::Liquid => [8, 8, 28, 62, 58, 62, 28],
+            engine::materials::Phase::Gas => [0, 36, 18, 36, 72, 36, 0],
+        },
         Tool::Paint(WOOD) => [127, 65, 93, 85, 93, 65, 127],
         Tool::Paint(_) => [0, 119, 119, 0, 93, 93, 0],
         Tool::Blast => [9, 42, 28, 127, 28, 42, 72],
@@ -121,14 +126,14 @@ pub(super) fn tool_button(r: Rect, k: usize, on: bool, m: V) -> bool {
         r.x + 10.,
         (r.y + r.h / 2. - 7.).round(),
         icon,
-        match BRUSH[k] {
+        match brush(k) {
             Tool::Pour(Mud) => 0xc38656,
             Tool::Pour(Blood) => 0xf04359,
             _ => palette(k),
         },
     );
     fit(
-        TOOLS[k],
+        tool_name(k),
         Rect::new(r.x + 24., r.y, r.w - 26., r.h),
         17,
         if on { TEAL } else { LIGHT },
@@ -184,8 +189,8 @@ pub(super) fn ui(size: V) -> V {
     (p - actual * 0.5) / scale + size * 0.5
 }
 pub(super) fn palette(i: usize) -> u32 {
-    match BRUSH[i] {
-        Tool::Pour(k) => COLORS[k as usize],
+    match brush(i) {
+        Tool::Pour(k) => k.material().color,
         Tool::Paint(ROCK) => 0x8493a9,
         Tool::Paint(WOOD) => 0xd28c56,
         Tool::Paint(WALL) => 0x67c6ca,
