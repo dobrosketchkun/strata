@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "parts": {
+    "crate": {"type": "crate"},
+    "keg": {"type": "keg"},
+    "ball": {"type": "weight", "length": 36, "links": 2},
+    "spore_pod": {"type": "capsule", "material": "Spore", "count": 110, "kick": 76, "impact": 5, "blast": 0, "armed": true},
+    "sun_charge": {"type": "capsule", "material": "Glow", "count": 124, "kick": 90, "impact": 7, "blast": 9, "armed": true},
+    "ice_bomb": {"type": "capsule", "material": "Frost", "count": 152, "kick": 88, "impact": 6, "blast": 7},
+    "hammer": {"type": "body", "shape": ["..########..", ".##########.", "############", "############", "############", "############", "############", "############", "############", "############", ".##########.", "..########.."], "stone": true},
+    "switch": {"type": "body", "shape": ["########################", "########################", "########################", "########################"], "axle": [12,2], "stone": true},
+    "gate": {"type": "body", "shape": ["############################", "############################", "############################", "############################"], "axle": [14,2]},
+    "beam": {"type": "body", "shape": ["############################################################################", "############################################################################", "############################################################################", "############################################################################"]},
+    "post": {"type": "body", "shape": ["#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####", "#####"]}
+  },
+  "prefabs": [
+    {
+      "name": "Bloom press", "size": [110,134],
+      "blocks": [
+        {"material": "stone", "at": [1,126], "size": [108,8]},
+        {"material": "stone", "at": [1,77], "size": [5,49]},
+        {"material": "stone", "at": [104,77], "size": [5,49]},
+        {"material": "stone", "at": [34,20], "size": [5,44]},
+        {"material": "stone", "at": [98,20], "size": [5,44]},
+        {"material": "stone", "at": [39,60], "size": [15,4]},
+        {"material": "stone", "at": [84,60], "size": [14,4]},
+        {"material": "Water", "at": [41,35], "size": [55,23]}
+      ],
+      "parts": [
+        {"id": "slug", "part": "hammer", "at": [12,4]},
+        {"id": "plate", "part": "switch", "at": [6,56], "release": "hatch"},
+        {"id": "hatch", "part": "gate", "at": [55,60]},
+        {"id": "starter", "part": "spore_pod", "at": [63,77]}
+      ]
+    },
+    {
+      "name": "Powder gantry", "size": [92,134],
+      "blocks": [
+        {"material": "stone", "at": [0,126], "size": [92,8]},
+        {"material": "stone", "at": [2,52], "size": [6,74]},
+        {"material": "stone", "at": [84,52], "size": [6,74]},
+        {"material": "timber", "at": [2,46], "size": [88,6]},
+        {"material": "lamp", "at": [13,41], "size": [4,5]},
+        {"material": "lamp", "at": [75,41], "size": [4,5]}
+      ],
+      "parts": [
+        {"id": "pendulum", "part": "ball", "at": [41,85]},
+        {"id": "left", "part": "crate", "at": [12,116]},
+        {"id": "right", "part": "crate", "at": [69,116]},
+        {"id": "keg", "part": "keg", "at": [70,108]},
+        {"id": "ice", "part": "ice_bomb", "at": [13,107]}
+      ]
+    },
+    {
+      "name": "Sun breaker", "size": [92,134],
+      "blocks": [
+        {"material": "stone", "at": [0,126], "size": [92,8]},
+        {"material": "stone", "at": [0,100], "size": [5,26]},
+        {"material": "stone", "at": [87,100], "size": [5,26]},
+        {"material": "Oil", "at": [21,114], "size": [50,10]}
+      ],
+      "parts": [
+        {"id": "base_a", "part": "post", "at": [14,94]},
+        {"id": "base_b", "part": "post", "at": [73,94]},
+        {"id": "deck", "part": "beam", "at": [8,90]},
+        {"id": "cargo", "part": "crate", "at": [10,80]},
+        {"id": "cargo2", "part": "crate", "at": [72,80]},
+        {"id": "charge", "part": "sun_charge", "at": [41,6]}
+      ]
+    },
+    {
+      "name": "Frost capsule", "size": [11,11],
+      "parts": [
+        {"id": "ice", "part": "ice_bomb", "at": [1,1]}
+      ]
+    },
+    {
+      "name": "Chain hoist", "size": [26,54],
+      "blocks": [
+        {"material": "stone", "at": [0,0], "size": [26,6]}
+      ],
+      "parts": [
+        {"id": "chain", "part": "ball", "at": [8,40]}
+      ]
+    }
+  ]
+}

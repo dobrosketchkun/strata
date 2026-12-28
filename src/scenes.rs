@@ -145,7 +145,7 @@ pub fn initial_tool(n: usize) -> usize {
     }
     EXPERIMENTS[n - 1].1
 }
-pub const EXPERIMENTS: [(&str, usize, &str); 21] = [
+pub const EXPERIMENTS: [(&str, usize, &str); 22] = [
     (
         "Breakwater",
         6,
@@ -251,6 +251,7 @@ pub const EXPERIMENTS: [(&str, usize, &str); 21] = [
         3,
         "Add moon dust to the water on the left. Heat the purple ink with fire to grow star salt.",
     ),
+    ("Payload range",6,"Watch the press on the left. Blast the chain above the weight or break the bridge supports."),
 ];
 pub const PARAMS: [(&str, f32, f32); 6] = [
     ("Gravity", 0., 200.),
@@ -644,6 +645,22 @@ pub fn scene(n: usize) -> World {
             }
             if let Some(salt) = pack.get("StarSalt") {
                 w.fill(225, 151, 62, 10, salt);
+            }
+        }
+        22 => {
+            let mut x = 0;
+            for p in &entities::catalog().prefabs {
+                let (width, height) = p.blueprint.size();
+                if x == 0 && width <= 316 {
+                    x = 4;
+                }
+                if x + width > 320 || height > 180 {
+                    continue;
+                }
+                p.blueprint
+                    .place(&mut w, (x, 180 - height), None)
+                    .expect("validated plan fits clear tank");
+                x += width + 7;
             }
         }
         _ => panic!("invalid scene"),

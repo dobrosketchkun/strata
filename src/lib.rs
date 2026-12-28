@@ -9,6 +9,7 @@ mod assets;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod checks;
+pub mod entities;
 pub mod gameplay;
 pub mod mine;
 pub mod monsters;

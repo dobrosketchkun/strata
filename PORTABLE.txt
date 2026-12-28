@@ -9,11 +9,15 @@ the bottom and paint with the left mouse button. Right-drag to chisel.
 Try the Impact sluice or the Waterwheel. Click Editor to build a design.
 Experiment 21 is the Moon still. Mix moon dust and water, heat the ink
 with fire and watch the mist fall back as star salt.
+Try experiment 22, Payload range. The left gate opens on impact.
+The Editor library has separate copies of all three machines.
 
 EXPEDITION
 Walk with A and D. Rise with W and descend with S. Hold the right mouse
 button to fly. Left-click to blast. Use Kick near a crate or hanging weight.
 The Field kit has materials, destinations and designs from the Lab.
+Click Place creatures, use the arrows, click open space, then click Done.
+Choose Prefabs to place a Frost capsule. Kick it to arm it.
 Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
@@ -33,6 +37,12 @@ properties. Add rules under reactions. A rule transforms the "from"
 particle when it is near the named neighbor. Order matters.
 Keep your pack with your saves. Reordering entries is safe. Removing an
 ID or changing its phase can make a saved world or design unavailable.
+
+CREATURES AND PREFABS
+Edit asset-pack/creatures.json for movement, attacks and regional spawns.
+Edit asset-pack/prefabs.json for props and machines. Restart to reload.
+Keep the original IDs and skins for saved creatures. See ENTITIES.md for
+examples, limits and how to validate an edit.
 
 PORTABLE FILES
 Settings, saves and Workshop designs live beside the executables in

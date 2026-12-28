@@ -78,6 +78,8 @@ struct Body {
     stone: bool,
     pivot: Option<Cell>,
     pose: Pose,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prop: Option<props::Prop>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -156,8 +158,15 @@ impl Blueprint {
             if outside {
                 return Err("Include the whole moving part in the selection");
             }
-            if b.prop.is_some() {
-                return Err("Expedition props cannot be saved as lab parts");
+            let mut prop = b.prop;
+            if prop
+                .and_then(props::Prop::chain)
+                .is_some_and(|c| !area.contains(c.anchor))
+            {
+                return Err("Include the chain anchor in the selection");
+            }
+            if let Some(p) = &mut prop {
+                p.map_anchor(|a| a - offset);
             }
             pose.pos -= offset;
             let mut cells: Vec<_> = b.cells.iter().copied().collect();
@@ -169,6 +178,7 @@ impl Blueprint {
                 cells,
                 stone: b.stone,
                 pivot: b.pivot,
+                prop,
             });
         }
         let indices: std::collections::HashMap<_, _> = bodies
@@ -211,6 +221,13 @@ impl Blueprint {
             b.pose.pos = offset + b.pose.pos.perp();
             b.pose.vel = b.pose.vel.perp();
             b.pose.angle += std::f32::consts::FRAC_PI_2;
+            if let Some(prop) = &mut b.prop {
+                prop.map_anchor(|a| {
+                    let support = turn(cell(a));
+                    let rotated = offset + a.perp();
+                    rotated.clamp(xy(support), xy(support) + V::splat(0.9999))
+                });
+            }
         }
     }
     pub fn encode(&self) -> Result<Vec<u8>, String> {
@@ -265,6 +282,12 @@ impl Blueprint {
                 return Err("Invalid object link");
             }
             if b.cells.is_empty()
+                || b.prop.is_some_and(|p| {
+                    !p.valid()
+                        || p.chain().is_some_and(|c| {
+                            b.pivot.is_some() || !point_in(c.anchor, xy(self.size))
+                        })
+                })
                 || b.cells.len() > 1_048_576
                 || b.cells
                     .iter()
@@ -330,11 +353,19 @@ impl Blueprint {
             pose.pos += xy(at);
             if moving {
                 let h = w.rigid.handle(b.source_id.unwrap()).unwrap();
-                let piece = w.rigid.suspend(h);
+                let mut piece = w.rigid.suspend(h);
+                piece.prop = b.prop;
+                if let Some(p) = &mut piece.prop {
+                    p.map_anchor(|a| a + xy(at));
+                }
                 w.rigid.resume(piece, pose);
             } else {
                 let mut piece = Piece::new(b.cells.iter().copied().collect(), b.stone);
                 piece.pivot = b.pivot;
+                piece.prop = b.prop;
+                if let Some(p) = &mut piece.prop {
+                    p.map_anchor(|a| a + xy(at));
+                }
                 handles.push(w.rigid.insert(piece, pose));
             }
         }

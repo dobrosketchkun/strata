@@ -77,7 +77,7 @@ impl LightMap {
                         light(164., 45., 83.)
                     }
                     LAMP => light(173., 92., 18.),
-                    30 => pulse,
+                    30 | 50 => pulse,
                     FIRE | BURNING => flame,
                     LAVA => light(178., 42., 5.),
                     DUST => light(92., 64., 13.),
@@ -279,7 +279,11 @@ impl Canvas {
                         match s.material {
                             Etch => light(73., 114., 16.),
                             Frost => light(30., 90., 120.),
-                            _ => light(128., 49., 9.),
+                            Fire | Burning => light(128., 49., 9.),
+                            other => {
+                                let [_, r, g, b] = other.material().color.to_be_bytes();
+                                light(r as f32, g as f32, b as f32) * 0.35
+                            }
                         },
                     );
                 }

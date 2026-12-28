@@ -19,6 +19,12 @@ Click the sliders icon beside the frame rate or launch with `--settings`. The wo
 
 The Lab remembers the last experiment you clicked and the brush size. A command-line `--scene` selection is temporary. Expedition remembers camera zoom for new runs. Resuming restores the checkpoint camera. Settings live in `settings/lab.json` and `settings/expedition.json`. These files are independent of your worlds. An amber sliders icon indicates a write failure.
 
+## Creatures and prefabs
+
+In Expedition, open **Field kit → Place creatures**. Choose a creature with the arrows, click open space for each copy and click **Done** to resume. Try a Bloom seeder above water or a Rime ram facing a timber wall. Use **Field kit → Prefabs** to place the Frost capsule, then kick it into a wall. For a temporary world run `expedition.bat --creatures --no-save`.
+
+In Matter Lab, pick **22 · Payload range** to run three machines together. The Editor library also offers each design separately. Edit [creatures.json](assets/creatures.json) and [prefabs.json](assets/prefabs.json) through an asset pack to define new variants, attacks, props and structures. See the [authoring guide](ENTITIES.md) for examples and save compatibility. Validate with `run.bat --check-entities`.
+
 ## Creature art and animation
 
 ### Make an asset pack
@@ -82,7 +88,7 @@ From a Windows x64 Rust MSVC development environment, run this command at the pr
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\package.ps1
 ```
 
-Append `-Offline` with cached dependencies. The script links the runtime statically, stages the two GUI executables, a visual registry, instructions and third-party notices, then writes `dist/Strata-Windows-x64.zip`. Only the staged files enter the ZIP. See [portable instructions](PORTABLE.txt) for moving existing data.
+Append `-Offline` with cached dependencies. The script links the runtime statically, stages the two GUI executables, the editable asset pack, instructions and third-party notices, then writes `dist/Strata-Windows-x64.zip`. Only the staged files enter the ZIP. See [portable instructions](PORTABLE.txt) for moving existing data.
 
 ## Optional developer audio
 
@@ -101,7 +107,7 @@ cargo doc --locked -p strata-engine --no-deps --open
 
 ## Matter Lab
 
-Select one of 21 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy, Wilds and Pack and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
+Select one of 22 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy, Wilds and Pack and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
 
 Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sand and heat the resulting ore. Point at a pixel to inspect its material. **Wilds** includes blood, meat, burning oil and six new materials.
 
@@ -128,6 +134,7 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 | 19 · Impact sluice | A falling stone strikes the switch on the right. The hatch under the water tank drops open. Remove the stone before testing to keep the tank full. |
 | 20 · Light gates | Click the striped plugs with Erase to pour lava, sun dust and elixir into separate pools. Watch the light move down the chutes. |
 | 21 · Moon still | Add moon dust to water. Heat the ink with fire and watch the mist turn into glowing star salt. Try mixing the salt with oil. |
+| 22 · Payload range | Watch a falling hammer open the sluice above a spore capsule. Cut the hanging weight loose. The sun charge breaks the bridge on the right. |
 
 Try `run.bat --scene 17 --paused` or `run.bat --scene 18 --paused`. Both machines use breakable timber on a free-turning axle. Chisel off a paddle or puncture a bell to change how it runs. Cut through the center of the brass hub to release it. The steam balance starts with a finite charge of vapor and uses the force of rising particles.
 
@@ -166,7 +173,7 @@ The library reads versioned JSON files from `workshop/` in the launch directory.
 
 ## The Sump
 
-Click **Field kit** at the lower left to pause and travel or select any of the Lab's 33 particle types and its building and editing tools. **Standard** includes the original 27 particles and Prefabs. **Pack** shows the extra materials. Hover over a pack material, then click Water, Fire or Oil to test it in a separate tank. Click the material itself to equip it. Hold left click to paint. Click **Blast** to return to combat. Launch with `expedition.bat --kit --pack` to start in the test tank.
+Click **Field kit** at the lower left to pause and travel or select any of the Lab's 33 particle types and its building and editing tools. **Standard** includes the original 27 particles, Prefabs and Place creatures. **Pack** shows the extra materials. Hover over a pack material, then click Water, Fire or Oil to test it in a separate tank. Click the material itself to equip it. Hold left click to paint. Click **Blast** to return to combat. Launch with `expedition.bat --kit --pack` to start in the test tank.
 
 The mine is continuous. Fly up the winding shaft above the landing to reach daylight, or drop through the bridge to find the lower regions. Travel buttons restore health and keep changes to the world. The table gives the first travel destinations relative to the landing.
 
@@ -208,6 +215,8 @@ Move away from the landing to draw their attention. Watch for the attack cue, th
 | Frost wisp | Rime Caves | Fires a fan of three shards that freeze water |
 | Puffball | Bloom Vaults | Lunges and bursts on contact, spreading spores that can turn water into gel |
 | Cinder drake | Caldera | Jumps back while spitting three arcs of burning oil. Heat cannot hurt it. |
+| Bloom seeder | Bloom Vaults | Fires five spore shots that turn water into gel |
+| Rime ram | Rime Caves | Charges through timber and scatters frost salt on death |
 
 Water stops incoming projectiles. Hot shots turn a little water into steam. Each creature keeps its health and position when its chunk unloads. Kills last for the rest of the expedition.
 

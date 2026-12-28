@@ -86,6 +86,9 @@ impl Canvas {
             46 => "Burning oil glob",
             47 => "Impact link",
             48 => "Impact switch",
+            49 => "Capsule",
+            50 => "Armed capsule",
+            128..=191 => &entities::catalog().creatures[(self.ids[i] - 128) as usize].name,
             id => &engine::materials::registry().materials()[(id - PARTICLE_ID) as usize].name,
         };
         (name, self.rgb[i])
@@ -634,9 +637,15 @@ impl Canvas {
             }
         }
     }
-    fn creature(&mut self, m: &monsters::Monster, (x, y): Cell) {
+    pub(crate) fn creature(&mut self, m: &monsters::Monster, (x, y): Cell) {
         let art = &crate::assets::get().creatures[&m.kind];
         let [base, bright, shadow, eye] = art.colors;
+        let def = m.profile();
+        let (base, bright, shadow) = if let Some(rgb) = def.tint {
+            (rgb, blend(rgb, 0xffffff, 0.5), blend(rgb, 0x110c23, 0.56))
+        } else {
+            (base, bright, shadow)
+        };
         let frame = art.frame(m.animation.0, m.animation.1);
         let [dx, dy] = frame.map_or([0, 0], |f| f.offset);
         let pulse = m.windup > 0 && m.windup % 8 < 4;
@@ -658,7 +667,7 @@ impl Canvas {
                             y + dy + top + j as i32,
                         ),
                         if m.flash > 3 { 0xfffbe7 } else { c },
-                        35 + m.kind as u8,
+                        128 + def.index,
                     );
                 }
             }
@@ -676,7 +685,6 @@ impl Canvas {
     }
 
     fn wildlife(&mut self, g: &Mine) {
-        use crate::monsters::Species::*;
         let offset = g.viewport() - g.origin;
         for m in &g.wildlife.mobs {
             let pos = m.pos - offset;
@@ -684,12 +692,13 @@ impl Canvas {
                 continue;
             }
             let (x, y) = cell(pos);
-            let id = 35 + m.kind as u8;
+            let def = m.profile();
+            let id = 128 + def.index;
             self.creature(m, (x, y));
             let eye = crate::assets::get().creatures[&m.kind].colors[3];
             if m.windup > 0 {
                 let a = pos + m.aim * (m.kind.half().x + 1.);
-                if matches!(m.kind, Eye | Spitter | Wisp | Drake) {
+                if def.ranged() {
                     for i in 0..4 {
                         let p = a + V::from_angle(i as f32 * 1.57 + m.phase * 2.)
                             * (1. + m.windup as f32 * 0.12);
@@ -700,12 +709,12 @@ impl Canvas {
                     self.put(cell(a + m.aim * 6.), 0xffeba4, id);
                 }
             }
-            if m.hp < m.kind.health() {
+            if m.hp < def.health {
                 let width = 2 * m.kind.half().x as i32;
                 let top = y - m.kind.half().y as i32 - 4;
                 for i in 0..width {
                     if let Some(k) = self.index((x - width / 2 + i, top)) {
-                        self.rgb[k] = if i * m.kind.health() < width * m.hp {
+                        self.rgb[k] = if i * def.health < width * m.hp {
                             0xff6352
                         } else {
                             0x310e24
@@ -720,7 +729,8 @@ impl Canvas {
                 Etch => (0x9afa37, 44),
                 Frost => (0x70ebff, 45),
                 Burning => (0xffba32, 46),
-                _ => (0xff6627, 43),
+                Fire => (0xff6627, 43),
+                m => (m.material().color, PARTICLE_ID + m as u8),
             };
             self.line(p - s.vel.normalize_or_zero() * 4., p, col, id);
             self.put(cell(p), 0xfffee2, id);

@@ -47,6 +47,9 @@ struct Library {
     index: usize,
 }
 impl Library {
+    fn count(&self) -> usize {
+        self.files.len() + SAMPLES.len() + entities::catalog().prefabs.len()
+    }
     fn refresh(&mut self, focus: Option<&Path>) {
         let old = self.files.get(self.index).cloned();
         self.files = fs::read_dir(FOLDER)
@@ -67,13 +70,25 @@ impl Library {
         self.files
             .get(self.index)
             .and_then(|p| p.file_stem()?.to_str())
-            .unwrap_or_else(|| SAMPLES[self.index - self.files.len()].0)
+            .unwrap_or_else(|| {
+                let n = self.index - self.files.len();
+                SAMPLES
+                    .get(n)
+                    .map(|s| s.0)
+                    .unwrap_or_else(|| &entities::catalog().prefabs[n - SAMPLES.len()].name)
+            })
     }
     fn read(&self) -> Result<Blueprint, String> {
         if let Some(path) = self.files.get(self.index) {
             return load(path);
         }
-        let (_, id, origin, size) = SAMPLES[self.index - self.files.len()];
+        let n = self.index - self.files.len();
+        if n >= SAMPLES.len() {
+            return Ok(entities::catalog().prefabs[n - SAMPLES.len()]
+                .blueprint
+                .clone());
+        }
+        let (_, id, origin, size) = SAMPLES[n];
         let w = scene(id);
         if size == w.size {
             // Full-width machines always overlap the miner in a centered view.
@@ -88,7 +103,7 @@ impl Library {
         Ok(Blueprint::capture(&w, Area { origin, size })?)
     }
     fn choose(&mut self, x: f32, y: f32, width: f32, m: V) -> bool {
-        let count = self.files.len() + SAMPLES.len();
+        let count = self.count();
         let prev = button(Rect::new(x, y, 32., 32.), "<", false, m);
         let next = button(Rect::new(x + width - 32., y, 32., 32.), ">", false, m);
         if prev {
@@ -182,6 +197,9 @@ fn axle(w: &mut world::World, p: V) -> Result<&'static str, &'static str> {
         .iter()
         .find(|(h, b)| w.rigid.contains(**h, b, p))
         .ok_or("Click a loose timber or stone body. Cut its supports first.")?;
+    if b.prop.and_then(props::Prop::chain).is_some() {
+        return Err("Detach the chain before adding an axle");
+    }
     let mut pose = w.rigid.pose(h);
     let c = cell(pose.local(p) + b.origin);
     let mut part = w.rigid.suspend(h);
@@ -428,7 +446,7 @@ impl Editor {
         }
         panel(Rect::new(1009., 532., 223., 1.), LINE);
         text("Library", 1010., 543., 20, LIGHT);
-        let count = self.library.files.len() + SAMPLES.len();
+        let count = self.library.count();
         fit(
             &format!("{} / {count}", self.library.index + 1),
             Rect::new(1155., 543., 78., 20.),
@@ -613,6 +631,7 @@ fn spawn_clear(w: &world::World, (x, y): Cell) -> bool {
 #[derive(Default)]
 pub(super) struct Field {
     pub open: bool,
+    creatures: Option<super::spawner::Picker>,
     library: Library,
     stamp: Option<Stamp>,
     message: String,
@@ -650,9 +669,20 @@ fn place_field(g: &mut Mine, bp: &Blueprint, dst: Area) -> Result<(), &'static s
     Ok(())
 }
 impl Field {
-    pub fn start(&mut self, g: &mut Mine, canvas: &mut Canvas, tex: &mut Texture2D) {
+    pub fn start(
+        &mut self,
+        g: &mut Mine,
+        canvas: &mut Canvas,
+        tex: &mut Texture2D,
+        creatures: bool,
+    ) {
         self.open = true;
+        self.creatures = creatures.then(super::spawner::Picker::new);
+        if creatures {
+            return;
+        }
         self.library.refresh(None);
+        self.library.index = self.library.files.len() + SAMPLES.len();
         self.load();
         if g.zoom != Zoom::Wide {
             g.zoom = Zoom::Wide;
@@ -672,6 +702,10 @@ impl Field {
     }
     pub fn ui(&mut self, g: &mut Mine, m: V) {
         show_mouse(true);
+        if let Some(picker) = &mut self.creatures {
+            self.open = !picker.draw(g, m);
+            return;
+        }
         panel(Rect::new(0., 648., 1152., 68.), PANEL);
         logo(14., 667.);
         text("Prefabs", 63., 669., 21, LIGHT);

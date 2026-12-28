@@ -214,6 +214,7 @@ impl State {
                 || b.cells.is_empty()
                 || b.pivot.is_some_and(|c| !b.cells.contains(&c))
                 || b.target.is_some_and(|j| j == i || j >= self.bodies.len())
+                || b.prop.is_some_and(|p| !p.valid())
                 || b.prop.and_then(Prop::chain).is_some_and(|c| {
                     !near(c.anchor)
                         || !(1..=3).contains(&c.links)
@@ -397,8 +398,22 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
         ));
     }
     let bytes = read_block(&mut input, MAX_MANIFEST)?;
-    let mut state: State = serde_json::from_slice(&unpack(&bytes, MAX_MANIFEST)?)
-        .map_err(|e| invalid(&e.to_string()))?;
+    let mut state: State = serde_json::from_slice(&unpack(&bytes, MAX_MANIFEST)?).map_err(|e| {
+        if e.to_string().contains("Missing material or phase mismatch") {
+            io::Error::new(
+                ErrorKind::Unsupported,
+                "Restore the original material pack for this expedition.",
+            )
+        } else {
+            invalid(&e.to_string())
+        }
+    })?;
+    if !state.wildlife.known_creatures() {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Restore the original creature IDs and skins for this expedition.",
+        ));
+    }
     state.validate(seed)?;
     // Only reject a missing material if this save actually contains it.
     // Reordering definitions must never silently reinterpret dormant particles.
@@ -535,6 +550,46 @@ mod tests {
         regions::Region,
     };
 
+    #[test]
+    fn dormant_variant_requires_its_original_definition() {
+        let mut g = Mine::new(37);
+        let mut m = Monster::spawn(
+            crate::entities::catalog().get("Seeder").unwrap(),
+            g.pos - g.origin,
+        );
+        m.hp = 17;
+        g.wildlife.mobs.push(m);
+        let pos = g.pos - g.origin + v(20., -10.);
+        let capsule = crate::engine::props::Capsule {
+            material: Kind::Frost,
+            count: 152,
+            kick: 88,
+            impact: 6,
+            blast: 7,
+            armed: false,
+        };
+        let h = Prop::Capsule(capsule).spawn(&mut g.world, pos);
+        g.world.rigid.kick(h, V::X, pos);
+        g.travel(Region::Caldera);
+        let mut bytes = vec![];
+        write_archive(&g, &mut bytes).unwrap();
+        let mut restored = read_archive(&bytes[..], 37).unwrap();
+        restored.home();
+        assert!(restored.world.rigid.parts.values().any(|b|matches!(b.prop, Some(Prop::Capsule(c)) if c.armed && c.material == Kind::Frost && c.count==152)));
+        let m = restored
+            .wildlife
+            .mobs
+            .iter_mut()
+            .find(|m| m.profile().id == "Seeder" && m.hp == 17)
+            .unwrap();
+        let mut data = serde_json::to_value(&*m).unwrap();
+        data["template"] = serde_json::json!("Missing");
+        *m = serde_json::from_value(data).unwrap();
+        restored.travel(Region::Caldera);
+        bytes.clear();
+        write_archive(&restored, &mut bytes).unwrap();
+        assert!(matches!(read_archive(&bytes[..],37),Err(e) if e.kind()==ErrorKind::Unsupported));
+    }
     #[test]
     fn running_world_survives_close_and_reopen() {
         let root = tempfile::tempdir().unwrap();

@@ -446,6 +446,10 @@ impl Rigid {
         let piece = self.parts.get_mut(&h).unwrap();
         let mut snap = false;
         let speed = match &mut piece.prop {
+            Some(props::Prop::Capsule(c)) => {
+                c.armed = true;
+                c.kick as f32
+            }
             Some(props::Prop::Keg { armed }) => {
                 *armed = true;
                 94.
@@ -629,9 +633,12 @@ impl Rigid {
                     let speed = closing * (1. / (28. * inv)).sqrt().min(1.);
                     for h in ids.into_iter().flatten() {
                         if let Some(piece) = self.parts.get(&h) {
-                            let detonates = piece.prop.is_some_and(props::Prop::armed)
-                                && !ids.contains(&self.player)
-                                && speed > 8.;
+                            let detonates = piece
+                                .prop
+                                .and_then(props::Prop::trigger)
+                                .is_some_and(|limit| speed > limit)
+                                // Static terrain and a missing player both have no body.
+                                && self.player.is_none_or(|player| !ids.contains(&Some(player)));
                             if detonates
                                 || (piece.cells.len() >= 50
                                     && speed > if piece.stone { 90. } else { 98. })

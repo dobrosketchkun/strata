@@ -12,9 +12,10 @@ mod performance;
 mod progress;
 mod sample;
 mod settings;
+mod spawner;
 mod ui;
 use ui::*;
-static MATERIAL_WARNING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static PACK_WARNING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 fn load_materials() -> Result<(), String> {
     let path = std::env::var_os("STRATA_ASSETS")
@@ -51,10 +52,10 @@ pub fn init() {
     }
     if let Err(e) = load_materials() {
         eprintln!("Invalid materials.json: {e}");
-        if arg("--check-materials") {
+        if arg("--check-materials") || arg("--check-entities") {
             std::process::exit(1);
         }
-        let _ = MATERIAL_WARNING.set(format!(
+        let _ = PACK_WARNING.set(format!(
             "Bundled materials in use. Pack error: {}",
             e.chars().take(65).collect::<String>()
         ));
@@ -68,6 +69,34 @@ pub fn init() {
         );
         for m in pack.extras() {
             println!("  {}   {}   {:?}", m.id, m.name, m.phase);
+        }
+        std::process::exit(0);
+    }
+    let root = std::env::var_os("STRATA_ASSETS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "asset-pack".into());
+    if let Err(e) = entities::load(&root) {
+        eprintln!("Invalid entity pack: {e}");
+        if arg("--check-entities") {
+            std::process::exit(1);
+        }
+        let _ = PACK_WARNING.set(format!(
+            "Using bundled entities. {}",
+            e.chars().take(72).collect::<String>()
+        ));
+    }
+    let pack = entities::catalog();
+    if arg("--check-entities") {
+        println!(
+            "{} creatures, {} prefabs",
+            pack.creatures.len(),
+            pack.prefabs.len()
+        );
+        for c in &pack.creatures {
+            println!("{}   {}", c.id, c.name);
+        }
+        for p in &pack.prefabs {
+            println!("{}   {:?}", p.name, p.blueprint.size());
         }
         std::process::exit(0);
     }
@@ -407,7 +436,7 @@ pub async fn sandbox() {
             editor.input(&mut w, pointer)
         }
         frame(Rect::new(20., 720., 960., 38.));
-        if let Some(message) = MATERIAL_WARNING.get() {
+        if let Some(message) = PACK_WARNING.get() {
             fit(message, Rect::new(29., 722., 935., 34.), 16, AMBER);
         } else if w.overflow {
             text("Particle limit reached", 34., 729., 17, AMBER);
@@ -681,8 +710,8 @@ pub async fn expedition(seed: u32) {
     let mut timber_stroke = false;
     let mut field = editor::Field::default();
     let mut prior_zoom = g.zoom;
-    if arg("--prefabs") {
-        field.start(&mut g, &mut canvas, &mut texture);
+    if arg("--prefabs") || arg("--creatures") {
+        field.start(&mut g, &mut canvas, &mut texture, arg("--creatures"));
     }
     let mut target = g.pos + v(40., 0.);
     let mut monitor = performance::Monitor::new(Rect::new(0., 0., display.x, display.y));
@@ -960,18 +989,21 @@ pub async fn expedition(seed: u32) {
             queued = None;
             attacking = false;
         }
-        if kit
+        let creatures = kit
             && !shelf.open
             && button(
-                Rect::new(579., 495., 439., 41.),
-                "Prefabs   /   Place a workshop design",
+                Rect::new(802., 495., 216., 41.),
+                "Place creatures",
                 false,
                 m,
-            )
+            );
+        if kit
+            && !shelf.open
+            && (creatures || button(Rect::new(579., 495., 216., 41.), "Prefabs", false, m))
         {
             kit = false;
             prior_zoom = g.zoom;
-            field.start(&mut g, &mut canvas, &mut texture);
+            field.start(&mut g, &mut canvas, &mut texture, creatures);
             attacking = false;
             kick = None;
             queued = None;
@@ -1006,8 +1038,8 @@ pub async fn expedition(seed: u32) {
         );
         let pause_hint;
         fit(
-            if MATERIAL_WARNING.get().is_some() {
-                "Invalid materials.json   /   Using bundled materials"
+            if PACK_WARNING.get().is_some() {
+                "Pack error   /   Bundled defaults in use"
             } else if kit {
                 "Field kit open"
             } else if paused {

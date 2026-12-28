@@ -673,16 +673,36 @@ impl World {
         timer.split(|t| &mut t.reactions);
         let mut detonations = vec![];
         for (h, p, speed) in self.rigid.step(self.params[0], impulses) {
-            if self.rigid.parts[&h].prop.is_some_and(props::Prop::armed) {
-                detonations.push(self.rigid.pose(h).pos);
+            if let Some(prop) = self.rigid.parts[&h]
+                .prop
+                .filter(|p| p.trigger().is_some_and(|limit| speed > limit))
+            {
+                detonations.push((self.rigid.pose(h).pos, prop));
                 self.rigid.remove(h);
             } else {
                 self.damage(h, p, (speed * 0.05).min(8.), speed * 0.23, false)
             }
         }
         // Finish handling contacts before blasts can invalidate other handles.
-        for p in detonations {
-            self.cut(p, 16., Blast)
+        for (p, prop) in detonations {
+            if let props::Prop::Capsule(c) = prop {
+                if c.blast > 0 {
+                    self.cut(p, c.blast as f32, Blast);
+                }
+                for i in 0..c.count {
+                    let dir = V::from_angle(i as f32 * 2.4);
+                    let at = p + dir * (i as f32).sqrt() * 0.58;
+                    if self.at(cell(at)) == AIR && !self.rigid.occupied(at) {
+                        let n = self.p.len();
+                        self.add(at, c.material);
+                        if let Some(q) = self.p.get_mut(n) {
+                            q.vel = dir * (18. + (i % 9) as f32 * 4.) - V::Y * 18.;
+                        }
+                    }
+                }
+            } else {
+                self.cut(p, 16., Blast)
+            }
         }
         timer.split(|t| &mut t.rigid);
         if self.tick.is_multiple_of(4) {

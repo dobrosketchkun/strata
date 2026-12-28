@@ -16,10 +16,25 @@ impl PropArt for Prop {
             Self::Keg { armed: true } => 30,
             Self::Weight(None) => 31,
             Self::Weight(Some(c)) => 31 + c.links,
+            Self::Capsule(c) => {
+                if c.armed {
+                    50
+                } else {
+                    49
+                }
+            }
         }
     }
     fn color(self, (x, y): Cell, tick: usize) -> u32 {
         match self {
+            Self::Capsule(c) => match (x, y) {
+                (0 | 8, _) | (_, 0 | 8) => 0x263042,
+                (_, 1 | 7) => 0xb7d3d8,
+                (4, 3..=5) | (3 | 5, 4) if c.armed && tick % 12 < 6 => 0xffffff,
+                (2, 2..=4) => 0xe9fbff,
+                (1 | 7, _) => 0x43586f,
+                _ => c.material.material().color,
+            },
             Self::Crate => match (x, y) {
                 (0 | 9, 0 | 9) => 0x29333d,
                 (_, 0) => 0xffdc8b,

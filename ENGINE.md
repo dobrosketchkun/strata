@@ -64,7 +64,11 @@ The [blueprint module](engine/src/blueprint.rs) captures a whole lab scene or a 
 
 `Blueprint::capture` uses world coordinates for the selection. It stores particle and body positions relative to that rectangle. Each body keeps its own material cells and axle location. `rotate` changes the pose and velocities while keeping the axle attached to the same cell. `place` builds independent bodies and joints. The host must check gameplay constraints such as player clearance before placing.
 
-The JSON format has a version number and named materials. It supports lab terrain, particles and breakable rigid parts with axles. Expedition-specific props, creatures and chain assemblies are outside the format. A scene is an initial design and does not resume an entire simulation.
+Workshop JSON stores terrain, particles, axles, links and props. Include both the weight and its anchor when capturing a chain. Rotation moves the anchor with its support. A scene records an initial design. Live creatures and their combat state belong to Expedition checkpoints.
+
+The engine's [prefab compiler](engine/src/prefab.rs) converts named shapes, materials and local release links into ordinary blueprints. Use `strata_engine::prefab::compile(json)` after installing the material registry. Kicks, chains, impact capsules and fracture run in the engine. The [desktop host](src/gameplay.rs) interprets release links on collision.
+
+The [entity catalog](src/entities.rs) resolves creatures, regional spawn lists and prefabs once at startup. Expedition owns creature steering and attack execution. The [pack guide](ENTITIES.md) covers the two files, their limits and how saved actors resolve their definitions.
 
 ## Gameplay API
 
@@ -187,6 +191,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 5 | **Presentation and distribution.** Animated asset packs, persistent preferences and portable Windows builds are available. Sound is opt-in for developers. | Extract the ZIP on a clean computer, launch both apps and edit a creature's poses without rebuilding. |
 | 6 | **Background checkpoints.** Expedition supports timed saves and preserves heat in dormant chunks. | Revisit and edit a chunk while saving. Confirm that the earlier checkpoint still has the original material and heat. Close during another save and restore the latest state. |
 | 7 | **Material packs.** Physics, contact reactions and thermal transitions can be edited in JSON. | Add a grain and a reaction, try them in both previews, then reorder the pack and recover the material in a saved dormant chunk. |
+| 8 | **Creatures and prefabs.** Edit attacks, regional populations, destructible parts, switches and prop payloads in JSON. | Place two copies of a machine, release one and check that the other stays pinned. Reload an expedition containing a custom creature and an armed charge. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 
@@ -197,4 +202,4 @@ An entity-component system or a scripting language can wait until there is a con
 - Distant chunks freeze. Snapshot cost grows with the number of explored chunks and frozen objects. Saving and verifying still processes the entire archive. A large run can take longer to close.
 - A world has a 60,000-particle budget. Sustained overload can slow simulated time. Seeds control generation but do not guarantee bit-for-bit replay.
 - Steam rises, collides and condenses. A closed pressure vessel would require a gas pressure and heat model.
-- Built-in experiment layouts are Rust functions. User designs live in JSON files. Expedition saves placed copies as part of the world.
+- Most experiment layouts are Rust functions. Payload range assembles the active JSON prefabs in file order. Expedition saves placed copies as part of the world.
