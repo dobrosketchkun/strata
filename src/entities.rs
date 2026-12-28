@@ -11,9 +11,9 @@ use serde::{Deserialize, Deserializer};
 use std::sync::{RwLock, RwLockReadGuard};
 use std::{collections::HashMap, fs, path::Path, sync::OnceLock};
 
-const CREATURES: &str = include_str!("../assets/creatures.json");
-const PLANS: &str = include_str!("../assets/prefabs.json");
-const SCRIPTS: &str = include_str!("../assets/behaviors.rhai");
+pub(crate) const CREATURES: &str = include_str!("../assets/creatures.json");
+pub(crate) const PLANS: &str = include_str!("../assets/prefabs.json");
+pub(crate) const SCRIPTS: &str = include_str!("../assets/behaviors.rhai");
 static ACTIVE: OnceLock<Catalog> = OnceLock::new();
 
 fn material<'de, D: Deserializer<'de>>(input: D) -> Result<Kind, D::Error> {
@@ -204,7 +204,7 @@ impl Catalog {
             crate::powers::SOURCE,
         )
     }
-    fn with_pack(
+    pub(crate) fn with_pack(
         actors: &str,
         plans: &str,
         source: &str,

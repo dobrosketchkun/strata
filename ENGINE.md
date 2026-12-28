@@ -209,6 +209,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 11 | **World generation.** [Define layouts, biomes, structures and populations](WORLDGEN.md) in an asset pack. | Place a tank across four chunks, alter it and return after unloading. Switch layouts without touching the classic seed. |
 | 12 | **Visual world editor.** [Preview and edit world packs](WORLDGEN.md#visual-editor) in a separate window. | Duplicate a biome, paint a tank, place an encounter and reopen the pack. Verify that an obstructed landing or external file edit prevents replacement. |
 | 13 | **World playtesting.** [Run a draft](WORLDGEN.md#playtest-a-draft) through Expedition in the editor. Each mine shares an immutable map with its generator, renderer and script bindings. | Blast a tank, step the simulation, travel and reset. Return to the same draft and undo the last edit. Check that saves and preferences are unchanged. |
+| 14 | **Entity editor.** [Author creatures, animations and props](ENTITIES.md#visual-editor) against a draft catalog. | Test an unsaved volley, change a frame, kick a custom capsule and reload the saved pack. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

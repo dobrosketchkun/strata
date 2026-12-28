@@ -12,6 +12,12 @@ For source builds use stable Rust. Cargo downloads locked dependencies on the fi
 | --- | --- | --- |
 | Matter sandbox | Double-click `run.bat` | `cargo run --locked --release --bin main` |
 | The Sump | Double-click `expedition.bat` | `cargo run --locked --release --bin expedition` |
+| World editor | Double-click `world-editor.bat` | `cargo run --locked --release --bin expedition -- --world-editor` |
+| Entity editor | Double-click `entity-editor.bat` | `cargo run --locked --release --bin expedition -- --entity-editor` |
+
+## Entity editor
+
+Open **entity-editor.bat** to design creature variants, paint animation frames and build props. Try a volley against the movable target or kick a capsule in the physics test. **Save pack** writes the edited files under `asset-pack`. Restart Expedition or the Lab to use them. See the [visual editor guide](ENTITIES.md#visual-editor).
 
 ## Settings
 

@@ -1,5 +1,40 @@
 # Authoring creatures and prefabs
 
+## Visual editor
+
+Double-click **entity-editor.bat** in the project or the extracted Windows build. Start on another tab with `entity-editor.bat --animation` or `entity-editor.bat --props`. The roster supports scrolling and page arrows. Click the ends of a slider row for precise changes. Drag the slider for larger ones.
+
+### Try a new creature
+
+1. Select **Razorwing** and click **Create variant**. The editor assigns a stable ID. Click **Rename** to choose a display name. The new creature shares its source skin. Choose **Tint** to give it a different body color.
+2. Select **Attack**, choose **Volley** and adjust the payload, number of shots and spread. Set **Range** and **Sight** under **Profile** to at least 80 for a clear shot at the initial target. Try **seed_dance** under **AI script** for evasive flight.
+3. Drag the target in **Attack test**, watch the damage counter or right-click to detonate a blast. **Step** advances one simulation tick and pauses. Editing the definition restarts the trial. The target stands in for the miner and has unlimited health.
+4. Choose **Habitat** to adjust slots in the default region pools. For layers with their own creature lists use the world editor after saving. To place a creature manually, restart Expedition and open **Field kit**, then **Place creatures**.
+
+### Animate a skin
+
+Select a pose and use the frame arrows to scrub it. **Copy frame** adds a frame after the current one. **Play clip** previews its timing. **Freeze** selects the displayed frame. Ticks run at 60 per simulated second. Offset moves the whole pose.
+
+- **Base sprite** edits the body used by frames without overrides.
+- **This frame** creates a local body override on the first stroke. Revert it to inherit the base again.
+- **Limb layer** edits the layer chosen on the right. Select a layer first. Other frames can reuse it.
+
+Choose a brush, then drag to paint. Right-drag erases. **W** and **H** resize the grid from its right and bottom edges. The same controls work on body shapes. A sprite can be up to 32 by 32 pixels. Resizing the art leaves the skin's collision box unchanged. Click a palette row for a six-digit RGB color. All variants with that skin share the art. A creature tint overrides the first three skin colors. Clearing the tint restores the palette.
+
+### Build a machine
+
+Open **Props** and try **Bloom press**. Click **Test** to drop the hammer, release the hatch and observe the water. Click a body to kick it or right-click to blast. **Edit design** restores the original arrangement.
+
+Use **New design** for a platform or duplicate a design. **Block** draws rectangles of terrain or particles. **Add part** places the chosen part at its top left corner. **Move** selects or drags a part. **Remove** takes out a part or block. At least one block or part must remain. **Create part** adds a reusable definition and selects it for placement.
+
+**Placement** controls position, spin, behavior scripts and release links. **Part settings** controls the reusable definition. Choose **Make this copy independent** before changing a single instance. Try a new material in **Frost capsule**. For a body, paint its shape or pin it to an axle. Script menus bind existing Rhai functions. See [scripting](SCRIPTING.md) to write new ones.
+
+### Saving edits
+
+The editor reads the same asset directory as the game. Missing files start from bundled defaults. **Undo** and **Redo** share up to 64 changes across tabs. Invalid edits leave the last valid design intact. **Save pack** validates the draft and replaces only changed JSON files. Each existing file gets a sibling `.bak` backup. Replacement is atomic per file. If another application changes a source file, reopen the editor before saving. Trials never open checkpoints. Restart other applications to use saved changes.
+
+## Editing the files directly
+
 The portable build includes `asset-pack/creatures.json` and `asset-pack/prefabs.json`. For a source build, copy either file from `assets` into `asset-pack` beside the launchers. Both apps also accept a directory through `STRATA_ASSETS`. The files use UTF-8 JSON with `"version": 1`. Restart after editing.
 
 In a source checkout run `run.bat --check-entities` to check materials, creatures and prefabs together. In the portable folder use PowerShell to check the exit code.

@@ -11,7 +11,7 @@ pub struct Art {
     #[serde(default)]
     pub layers: HashMap<String, Layer>,
     #[serde(default)]
-    animations: HashMap<Motion, Vec<Frame>>,
+    pub(crate) animations: HashMap<Motion, Vec<Frame>>,
 }
 
 #[derive(Deserialize)]
@@ -91,7 +91,7 @@ pub struct Assets {
     pub creatures: HashMap<Species, Art>,
 }
 impl Assets {
-    fn parse(json: &str) -> Result<Self, String> {
+    pub(crate) fn parse(json: &str) -> Result<Self, String> {
         let pack: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
         for kind in Species::ALL {
             let art = pack
@@ -106,7 +106,7 @@ impl Assets {
     }
     fn load(root: &Path) -> Result<Self, String> {
         let json = fs::read_to_string(root.join("registry.json")).map_err(|e| e.to_string())?;
-        let mut pack = Self::parse(&json)?;
+        let mut pack = Self::parse(json.trim_start_matches('\u{feff}'))?;
         // Earlier packs contain the body sprite only. Supply the original limbs.
         if pack
             .creatures

@@ -151,9 +151,11 @@ impl Monster {
         Self::spawn(catalog().original(kind), pos)
     }
     pub fn profile(&self) -> &'static Creature {
-        catalog()
-            .get(&self.template)
-            .unwrap_or_else(|| catalog().original(self.kind))
+        self.profile_in(catalog())
+    }
+    fn profile_in<'a>(&self, defs: &'a entities::Catalog) -> &'a Creature {
+        defs.get(&self.template)
+            .unwrap_or_else(|| defs.original(self.kind))
     }
     pub fn spawn(def: &Creature, pos: V) -> Self {
         let kind = def.skin;
@@ -227,7 +229,7 @@ impl Monster {
         }
         self.wound = 0;
     }
-    fn remains(&self, w: &mut World) {
+    fn remains(&self, w: &mut World, profile: &Creature) {
         // Fill the body once at particle spacing. Nearby bits of tissue leave
         // together, while the outer layer sprays out in separate droplets.
         let h = self.kind.half();
@@ -251,7 +253,6 @@ impl Monster {
                 }
             }
         }
-        let profile = self.profile();
         if let Some(residue) = profile.residue {
             if profile.burst > 0 {
                 for i in 0..profile.burst {
@@ -270,12 +271,12 @@ impl Monster {
             }
         }
     }
-    fn animate(&mut self) {
+    fn animate(&mut self, profile: &Creature) {
         let next = if self.flash > 0 {
             Motion::Hurt
         } else if self.windup > 0 {
             Motion::Windup
-        } else if self.dash > 0 || self.cooldown > self.profile().cooldown - 9 {
+        } else if self.dash > 0 || self.cooldown > profile.cooldown - 9 {
             Motion::Attack
         } else if self.vel.length_squared() > 9. {
             Motion::Moving
@@ -288,8 +289,7 @@ impl Monster {
             self.animation = (next, 0);
         }
     }
-    fn attack(&mut self, shots: &mut Vec<Shot>) {
-        let profile = self.profile();
+    fn attack(&mut self, shots: &mut Vec<Shot>, profile: &Creature) {
         self.cooldown = profile.cooldown;
         match profile.attack {
             Attack::Dash {
@@ -341,9 +341,9 @@ impl Monster {
             }
         }
     }
-    fn move_body(&mut self, w: &mut World) {
+    fn move_body(&mut self, w: &mut World, profile: &Creature) {
         let half = self.kind.half();
-        if !self.profile().flies {
+        if !profile.flies {
             self.vel.y = (self.vel.y + 1.8).min(87.)
         }
         let wall = |p: V| blocked(w, p, half) || w.rigid.occupied(p + v(half.x * self.facing, 0.));
@@ -352,12 +352,10 @@ impl Monster {
             let p = self.pos + V::X * self.vel.x / 120.;
             if !wall(p) {
                 self.pos = p
-            } else if self.grounded && !self.profile().flies && !wall(p - 2. * V::Y) {
+            } else if self.grounded && !profile.flies && !wall(p - 2. * V::Y) {
                 self.pos = p - 2. * V::Y
             } else {
-                if matches!(self.profile().attack, Attack::Dash { smash: true, .. })
-                    && self.dash > 0
-                {
+                if matches!(profile.attack, Attack::Dash { smash: true, .. }) && self.dash > 0 {
                     crash = Some(p + V::X * half.x * self.facing);
                     self.stun = 33
                 }
@@ -367,7 +365,7 @@ impl Monster {
             let p = self.pos + V::Y * self.vel.y / 120.;
             if blocked(w, p, half) {
                 self.vel.y = 0.;
-                if self.profile().flies {
+                if profile.flies {
                     self.dash = 0
                 }
             } else {
@@ -387,6 +385,7 @@ impl Monster {
         player: V,
         shots: &mut Vec<Shot>,
         events: &mut Vec<Encounter>,
+        defs: &entities::Catalog,
     ) -> Option<(i32, V)> {
         let d = player - self.pos;
         let distance = d.length();
@@ -395,7 +394,7 @@ impl Monster {
         self.cooldown = self.cooldown.saturating_sub(1);
         self.stun = self.stun.saturating_sub(1);
         self.alert = self.alert.saturating_sub(1);
-        let profile = self.profile();
+        let profile = self.profile_in(defs);
         let sees = distance
             < if self.alert > 0 {
                 profile.sight.max(101.)
@@ -438,7 +437,7 @@ impl Monster {
                 tick: w.tick,
                 ..Signals::default()
             };
-            let actions = catalog().rules.director.run(Role::Creature, brain, signals);
+            let actions = defs.rules.director.run(Role::Creature, brain, signals);
             // A faulty brain falls back to normal steering and attacks.
             attack = brain.fault.is_some();
             for action in actions {
@@ -464,12 +463,12 @@ impl Monster {
             self.vel.x *= 0.94;
         } else if self.windup > 0 {
             self.vel.x *= 0.68;
-            if self.profile().flies {
+            if profile.flies {
                 self.vel.y *= 0.68
             }
             self.windup -= 1;
             if self.windup == 0 {
-                self.attack(shots);
+                self.attack(shots, profile);
                 events.push(Encounter::Attack(self.kind, self.pos));
             }
         } else if self.dash == 0 {
@@ -542,7 +541,7 @@ impl Monster {
                 self.vel.x += (dx.clamp(-1., 1.) * stride - self.vel.x) * 0.23;
             }
         }
-        self.move_body(w);
+        self.move_body(w, profile);
         if self.dash > 0 {
             self.dash -= 1;
             if (self.pos - player)
@@ -739,6 +738,14 @@ impl Wildlife {
         }
     }
     pub fn tick(&mut self, w: &mut World, player: V) -> Option<(i32, V)> {
+        self.tick_with(w, player, catalog())
+    }
+    pub(crate) fn tick_with(
+        &mut self,
+        w: &mut World,
+        player: V,
+        defs: &entities::Catalog,
+    ) -> Option<(i32, V)> {
         self.events.clear();
         let mut hit = None;
         for (p, r) in w.shockwaves.drain(..) {
@@ -757,7 +764,8 @@ impl Wildlife {
             if m.hp <= 0 {
                 continue;
             }
-            if m.profile().hit_heat > 0
+            let profile = m.profile_in(defs);
+            if profile.hit_heat > 0
                 && w.tick.is_multiple_of(12)
                 && w.p.iter().any(|q| {
                     q.kind.hot()
@@ -767,7 +775,7 @@ impl Wildlife {
                             .all()
                 })
             {
-                m.hp -= m.profile().hit_heat;
+                m.hp -= profile.hit_heat;
                 m.wound = 1;
                 m.flash = 4;
             }
@@ -786,10 +794,10 @@ impl Wildlife {
                 if m.wound > 0 {
                     m.bleed(w);
                 }
-                if let Some(strike) = m.update(w, player, &mut self.shots, &mut self.events) {
+                if let Some(strike) = m.update(w, player, &mut self.shots, &mut self.events, defs) {
                     hit = Some(strike)
                 }
-                m.animate();
+                m.animate(profile);
             }
         }
         self.shots.retain_mut(|s| {
@@ -854,7 +862,7 @@ impl Wildlife {
             }
             self.kills += 1;
             self.events.push(Encounter::Death(m.pos));
-            m.remains(w);
+            m.remains(w, m.profile_in(defs));
             false
         });
         hit
@@ -895,14 +903,14 @@ mod tests {
                 Motion::Windup => m.windup = 4,
                 Motion::Attack => {
                     m.windup = 0;
-                    m.attack(&mut Vec::new());
+                    m.attack(&mut Vec::new(), m.profile());
                 }
                 Motion::Hurt => m.hurt(1, V::ZERO),
             }
-            m.animate();
+            m.animate(m.profile());
             assert_eq!(m.animation.0, state);
             let t = m.animation.1;
-            m.animate();
+            m.animate(m.profile());
             assert_eq!(m.animation, (state, t + 1));
         }
         let mut data = serde_json::to_value(&m).unwrap();
@@ -924,7 +932,7 @@ mod tests {
         let pos = v(30., 30.);
         let mut seeder = Monster::spawn(catalog().pick(regions::Region::Bloom, 4).unwrap(), pos);
         seeder.last_seen = pos + v(44., 0.);
-        seeder.attack(&mut shots);
+        seeder.attack(&mut shots, seeder.profile());
         assert_eq!(seeder.cooldown, 145);
         assert_eq!(shots.len(), 5);
         assert!(shots
@@ -932,11 +940,11 @@ mod tests {
             .all(|s| s.material == Kind::Spore && s.damage == Some(8) && s.gravity == Some(45.)));
         assert!(shots.windows(2).all(|s| s[0].vel.y < s[1].vel.y));
         let mut ram = Monster::spawn(catalog().pick(regions::Region::Rime, 4).unwrap(), pos);
-        ram.attack(&mut shots);
+        ram.attack(&mut shots, ram.profile());
         assert_eq!(ram.vel, v(95., -13.));
         assert_eq!(ram.dash, 34);
         let mut w = World::new((64, 64), 37);
-        ram.remains(&mut w);
+        ram.remains(&mut w, ram.profile());
         assert_eq!(w.p.iter().filter(|q| q.kind == Kind::Frost).count(), 30);
     }
     #[test]
@@ -952,17 +960,17 @@ mod tests {
             let player = v(75., 55.);
             let mut shots = vec![];
             let mut events = vec![];
-            m.update(&mut w, player, &mut shots, &mut events);
+            m.update(&mut w, player, &mut shots, &mut events, catalog());
             assert_eq!(m.windup, 0);
             w.rect(55, 0, 4, 60, AIR);
-            m.update(&mut w, player, &mut shots, &mut events);
+            m.update(&mut w, player, &mut shots, &mut events, catalog());
             assert_eq!(m.windup, def.windup);
             assert!(events.is_empty());
             if name == "RimeRam" {
                 assert!(w.p.iter().any(|q| q.kind == Kind::Frost));
             }
             for _ in 0..def.windup {
-                m.update(&mut w, player, &mut shots, &mut events);
+                m.update(&mut w, player, &mut shots, &mut events, catalog());
             }
             assert_eq!(events.len(), 1);
             assert_eq!(m.cooldown, def.cooldown);
@@ -1149,7 +1157,7 @@ mod tests {
         w.add(p, Kind::Water);
         let mut seeder = Monster::spawn(catalog().get("Seeder").unwrap(), p - V::X);
         seeder.last_seen = p + V::X * 40.;
-        seeder.attack(&mut wildlife.shots);
+        seeder.attack(&mut wildlife.shots, seeder.profile());
         wildlife.tick(&mut w, v(74., 54.));
         assert!(wildlife.shots.is_empty());
         assert_eq!(w.p.iter().filter(|q| q.kind == Kind::Spore).count(), 5);

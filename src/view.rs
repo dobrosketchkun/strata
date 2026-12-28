@@ -36,7 +36,7 @@ pub struct Canvas {
     w: i32,
     h: i32,
     pub rgb: Vec<u32>,
-    ids: Vec<u8>,
+    pub(crate) ids: Vec<u8>,
     wet: Vec<bool>,
     rock: Vec<(Cell, u32)>,
     vignette: Vec<u32>,
@@ -670,8 +670,16 @@ impl Canvas {
     }
     pub(crate) fn creature(&mut self, m: &monsters::Monster, (x, y): Cell) {
         let art = &crate::assets::get().creatures[&m.kind];
+        self.draw_actor(m, (x, y), m.profile(), art)
+    }
+    pub(crate) fn draw_actor(
+        &mut self,
+        m: &monsters::Monster,
+        (x, y): Cell,
+        def: &entities::Creature,
+        art: &assets::Art,
+    ) {
         let [base, bright, shadow, eye] = art.colors;
-        let def = m.profile();
         let (base, bright, shadow) = if let Some(rgb) = def.tint {
             (rgb, blend(rgb, 0xffffff, 0.5), blend(rgb, 0x110c23, 0.56))
         } else {
@@ -754,7 +762,10 @@ impl Canvas {
                 }
             }
         }
-        for s in &g.wildlife.shots {
+        self.shots(&g.wildlife.shots, offset);
+    }
+    pub(crate) fn shots(&mut self, shots: &[monsters::Shot], offset: V) {
+        for s in shots {
             let p = s.pos - offset;
             let (col, id) = match s.material {
                 Etch => (0x9afa37, 44),

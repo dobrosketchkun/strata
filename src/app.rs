@@ -7,6 +7,8 @@ use crate::{
 };
 use macroquad::prelude::*;
 mod atlas;
+mod studio;
+pub use studio::run as entity_editor;
 mod editor;
 pub use atlas::run as world_editor;
 mod log;

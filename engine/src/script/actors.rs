@@ -140,6 +140,9 @@ impl Director {
     pub fn contains(&self, name: &str) -> bool {
         self.0.contains(name)
     }
+    pub fn names(&self) -> &[String] {
+        self.0.names()
+    }
     fn evaluate(&self, role: Role, s: &Instance, signals: Signals) -> Result<Actor, String> {
         let actor = Actor {
             role,

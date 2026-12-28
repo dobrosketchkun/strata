@@ -3,6 +3,13 @@ use strata::{app, checks};
 fn main() {
     app::init();
     let seed = app::number("--seed", 37) as u32;
+    if app::arg("--entity-editor") {
+        macroquad::Window::from_config(
+            app::config("Strata / Entity editor", 1280, 800),
+            app::entity_editor(),
+        );
+        return;
+    }
     if app::arg("--world-editor") {
         macroquad::Window::from_config(
             app::config("Strata / World editor", 1280, 800),

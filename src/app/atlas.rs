@@ -109,13 +109,13 @@ fn names() -> Vec<&'static str> {
         .map(|m| m.id.as_str())
         .collect()
 }
-fn cycle(m: V, r: Rect, label: &str) -> i32 {
+pub(super) fn cycle(m: V, r: Rect, label: &str) -> i32 {
     let prev = button(Rect::new(r.x, r.y, 32., r.h), "<", false, m);
     let next = button(Rect::new(r.right() - 32., r.y, 32., r.h), ">", false, m);
     fit(label, Rect::new(r.x + 33., r.y, r.w - 66., r.h), 17, LIGHT);
     next as i32 - prev as i32
 }
-fn step(index: usize, delta: i32, n: usize) -> usize {
+pub(super) fn step(index: usize, delta: i32, n: usize) -> usize {
     (index as i32 + delta).rem_euclid(n.max(1) as i32) as usize
 }
 fn glyph(m: V, r: Rect, s: &str, active: bool) -> bool {

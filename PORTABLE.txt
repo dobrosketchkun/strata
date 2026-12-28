@@ -24,6 +24,14 @@ Try Cave dust with Ember drill underground or Frost jet over water.
 Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
+ENTITY EDITOR
+Double-click entity-editor.bat. Create a creature variant, choose Attack
+and try Volley. Click in the test area to move the target. Animation edits
+the shared skin. In Props select Frost capsule and choose Part settings.
+Try a different payload, click Test and click the capsule to kick it.
+Save pack writes the changed files. Restart the game to load your edits.
+Read ENTITIES.md for details.
+
 WORLDS
 Double-click amber.bat and choose Amber Refinery in the Field kit.
 Blast the resin still and the gold separator. Use the arrows below

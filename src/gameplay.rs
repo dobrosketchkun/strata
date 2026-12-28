@@ -21,6 +21,13 @@ pub fn fault(w: &World) -> Option<String> {
 }
 
 pub fn advance(w: &mut World, player: Option<(V, V)>) {
+    advance_with(w, player, crate::entities::catalog())
+}
+pub(crate) fn advance_with(
+    w: &mut World,
+    player: Option<(V, V)>,
+    catalog: &crate::entities::Catalog,
+) {
     w.advance(player);
     let mut releases = Vec::new();
     for event in w.events() {
@@ -45,9 +52,7 @@ pub fn advance(w: &mut World, player: Option<(V, V)>) {
     for id in releases {
         w.apply(Command::ReleaseAxle(id));
     }
-    crate::entities::catalog()
-        .scripts()
-        .step(w, player.map(|(p, _)| p));
+    catalog.scripts().step(w, player.map(|(p, _)| p));
 }
 
 #[cfg(test)]
