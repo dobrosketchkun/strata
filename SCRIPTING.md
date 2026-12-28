@@ -82,6 +82,8 @@ Zero means the checks passed. Use **Test** for timing, interactions and branches
 
 ## Expedition scripts
 
+The [ability editor](ABILITIES.md) stores visual actions under an optional `visual` object in each entry of `expedition.json`. When present, the entry uses its ordered effects and trigger. Its `script` field remains the ID for checkpoints. Without `visual` the ID names a function in `expedition.rhai`. See Glacier bolt and Second wind in the bundled pack.
+
 Open **Field kit → Powers**. Switch on **Cave dust**, then click **Ember drill**. Aim at a wall underground and hold left click. The drill cuts into the first obstacle and sprays fire. Sand falls above the miner after each blast. Click **Blast** on the bottom bar to return to the ordinary weapon. The event stays on until you switch it off in Powers.
 
 ### Add a Sand fan
@@ -138,6 +140,7 @@ Offsets and speeds use world axes, positive right and down. Speeds are in cells 
 | Brains | `this.steer(20, -35)` | Request movement within the creature's speed limit. Ground creatures can jump with negative Y while grounded, up to 70 cells per second. |
 | Brains | `this.attack()` | Begin the configured windup if ready. Attacks retain their usual timing and collision rules. |
 | Abilities | `this.jet("Frost", 14, 100)` | Spray 1–32 particles along the aim direction. |
+| Abilities | `this.projectile("Frost", 145, 62, 22, 4, 32, 110)` | Launch a material payload. Arguments after the material are speed (1–240), gravity (−160 to 160), direct damage (0–100), blast radius (0–20), count (1–32) and fuse (1–300 ticks). |
 | Abilities | `this.strike(7)` | Blast the first obstruction or the aim point with a radius of 1–20 cells. |
 | Abilities | `this.boost(82, -105)` | Launch the miner. Gravity and collisions continue during 12 ticks of momentum before movement controls resume. |
 | Abilities and events | `this.heal(12)` | Restore 1–100 health, capped at 100. |

@@ -116,6 +116,18 @@ pub struct Shot {
     #[serde(default)]
     gravity: Option<f32>,
 }
+impl Shot {
+    pub(crate) fn incoming(pos: V, vel: V, material: Kind, damage: i32) -> Self {
+        Self {
+            pos,
+            vel,
+            material,
+            life: 120,
+            damage: Some(damage),
+            gravity: Some(0.),
+        }
+    }
+}
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Wildlife {
     #[serde(skip)]
@@ -193,7 +205,7 @@ impl Monster {
         self.home += d;
         self.last_seen += d;
     }
-    fn hurt(&mut self, damage: i32, kick: V) {
+    pub(crate) fn hurt(&mut self, damage: i32, kick: V) {
         self.hp -= damage;
         self.wound = (1 + damage / 5).clamp(1, 8) as u8;
         self.flash = 7;

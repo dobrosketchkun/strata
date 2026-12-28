@@ -73,7 +73,7 @@ pub(super) trait Inspector {
         let area = Rect::new(x - 5., y, 134., 33.);
         let mut commit = false;
         // Wide ranges such as lifetimes need more precision near the minimum.
-        let curved = lo >= 0. && (hi - lo) / unit >= 10000.;
+        let curved = lo >= 0. && (hi - lo) / unit >= 3000.;
         if area.contains(m) && is_mouse_button_pressed(MouseButton::Left) {
             *self.drag() = Some(y)
         }
@@ -121,4 +121,77 @@ pub(super) trait Inspector {
             v[k] = n
         }
     }
+}
+
+/// None while editing, false to cancel, true to apply.
+pub(super) fn edit_text(
+    m: V,
+    title: &str,
+    value: &mut String,
+    limit: usize,
+    replace: &mut bool,
+) -> Option<bool> {
+    text(title, 365., 305., 22, LIGHT);
+    if button(Rect::new(850., 351., 65., 40.), "Del", false, m)
+        || is_key_pressed(KeyCode::Backspace)
+    {
+        value.pop();
+        *replace = false
+    }
+    while let Some(ch) = get_char_pressed() {
+        if ch.is_control() {
+            continue;
+        }
+        if *replace {
+            value.clear();
+            *replace = false
+        }
+        if value.chars().count() < limit {
+            value.push(ch)
+        }
+    }
+    let r = Rect::new(365., 351., 474., 40.);
+    frame(r);
+    fit(value, r, 20, if *replace { TEAL } else { LIGHT });
+    text("Type to replace the value", 365., 418., 16, DIM);
+    if button(Rect::new(679., 409., 110., 41.), "Cancel", false, m) {
+        return Some(false);
+    } else if button(Rect::new(799., 409., 116., 41.), "Apply", true, m)
+        || is_key_pressed(KeyCode::Enter)
+    {
+        return Some(true);
+    }
+    None
+}
+
+pub(super) fn material_grid(
+    m: V,
+    registry: &engine::materials::Registry,
+    extra: Option<(&str, &str)>,
+    exclude: Option<&str>,
+) -> Option<String> {
+    let mut chosen = None;
+    if let Some((id, label)) = extra {
+        if button(Rect::new(767., 82., 240., 38.), label, false, m) {
+            chosen = Some(id)
+        }
+    }
+    for (i, info) in registry.materials().iter().enumerate() {
+        let x = 145. + (i % 5) as f32 * 200.;
+        let y = 138. + (i / 5) as f32 * 44.;
+        let r = Rect::new(x, y, 189., 39.);
+        let can = Some(info.id.as_str()) != exclude;
+        if face(r, false, m) && can {
+            chosen = Some(info.id.as_str())
+        }
+        panel(Rect::new(x + 10., y + 11., 16., 16.), info.color);
+        fit(
+            &info.name,
+            Rect::new(x + 29., y, 155., 39.),
+            17,
+            if can { LIGHT } else { DIM },
+        );
+    }
+
+    chosen.map(str::to_owned)
 }

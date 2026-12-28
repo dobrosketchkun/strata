@@ -863,6 +863,20 @@ mod tests {
     }
 
     #[test]
+    fn in_flight_player_payload_survives_checkpoint() {
+        let mut g = Mine::new(37);
+        g.powers.equip("glacier_bolt").unwrap();
+        g.cast_with(Some(g.pos + V::X * 55.), &entities::catalog().rules);
+        assert_eq!(g.powers.bolts.len(), 1);
+        let mut bytes = Vec::new();
+        write_archive(&g, &mut bytes).unwrap();
+        let restored = read_archive(&bytes[..], 37).unwrap();
+        assert_eq!(restored.powers.bolts.len(), 1);
+        assert_eq!(restored.powers.bolts[0].pos, g.powers.bolts[0].pos);
+        assert_eq!(restored.powers.bolts[0].material, fluid::Kind::Frost);
+        assert_eq!(restored.powers.equipped().unwrap().timer, 24);
+    }
+    #[test]
     fn powers_and_dormant_brains_resume_without_replaying_events() {
         let mut g = Mine::new(37);
         g.powers.equip("vault").unwrap();

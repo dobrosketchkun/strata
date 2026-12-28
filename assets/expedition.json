@@ -3,11 +3,21 @@
   "abilities": [
     {"name":"Frost jet", "script":"frost_jet", "hint":"Spray frost salt toward the pointer to freeze water."},
     {"name":"Ember drill", "script":"ember_drill", "hint":"Blast the first obstacle and throw a jet of fire."},
-    {"name":"Vault", "script":"vault", "hint":"Leap toward the pointer and block damage for a moment."}
+    {"name":"Vault", "script":"vault", "hint":"Leap toward the pointer and block damage for a moment."},
+    {"name":"Glacier bolt", "script":"glacier_bolt", "hint":"Lob a freezing charge. Hit water to scatter frost salt.",
+      "visual":{"trigger":"cast","cooldown":24,"effects":[
+        {"type":"projectile","material":"Frost","speed":145,"gravity":62,"damage":22,"radius":4,"count":32,"life":110},
+        {"type":"emit","material":"Snow","count":8,"x":0,"y":-9,"vx":0,"vy":-20}
+      ]}}
   ],
   "events": [
     {"name":"Snowfall", "script":"snowfall", "hint":"Snow follows the miner. Flurries intensify in the Rime Caves."},
     {"name":"Cave dust", "script":"cave_dust", "hint":"Underground blasts shake sand loose overhead."},
-    {"name":"Harvest", "script":"harvest", "hint":"A kill restores health and scatters glowing dust."}
+    {"name":"Harvest", "script":"harvest", "hint":"A kill restores health and scatters glowing dust."},
+    {"name":"Second wind", "script":"second_wind", "hint":"Taking damage triggers a shield and a burst of glowing dust.",
+      "visual":{"trigger":"hurt","cooldown":180,"effects":[
+        {"type":"guard","ticks":90},
+        {"type":"emit","material":"Glow","count":24,"x":0,"y":-6,"vx":0,"vy":-30}
+      ]}}
   ]
 }

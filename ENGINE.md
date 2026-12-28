@@ -213,6 +213,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 13 | **World playtesting.** [Run a draft](WORLDGEN.md#playtest-a-draft) through Expedition in the editor. Each mine shares an immutable map with its generator, renderer and script bindings. | Blast a tank, step the simulation, travel and reset. Return to the same draft and undo the last edit. Check that saves and preferences are unchanged. |
 | 14 | **Entity editor.** [Author creatures, animations and props](ENTITIES.md#visual-editor) against a draft catalog. | Test an unsaved volley, change a frame, kick a custom capsule and reload the saved pack. |
 | 15 | **Material editor.** [Create substances and contact rules](MATERIALS.md) using the live mixing chamber. | Change a product, mix an unsaved material, verify decay, then save and reopen the pack. |
+| 16 | **Ability editor.** [Build player abilities and world events](ABILITIES.md) and try them in a disposable Expedition range. | Fire a draft projectile through a test room, change its payload, trigger a guard on damage and resume a checkpoint with a shot in flight. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

@@ -15,6 +15,11 @@ For source builds use stable Rust. Cargo downloads locked dependencies on the fi
 | World editor | Double-click `world-editor.bat` | `cargo run --locked --release --bin expedition -- --world-editor` |
 | Entity editor | Double-click `entity-editor.bat` | `cargo run --locked --release --bin expedition -- --entity-editor` |
 | Material editor | Double-click `material-editor.bat` | `cargo run --locked --release --bin main -- --material-editor` |
+| Ability editor | Double-click `ability-editor.bat` | `cargo run --locked --release --bin expedition -- --ability-editor` |
+
+## Ability editor
+
+Open **ability-editor.bat** and aim **Glacier bolt** at the pool. Change the payload, gravity or blast size and test again. In **World events**, select **Second wind** and click **Hit player** to trigger a shield. **Save pack** writes `expedition.json`. Restart Expedition to see the results in **Field kit → Powers**. Read the [ability editor guide](ABILITIES.md).
 
 ## Material editor
 
@@ -54,7 +59,7 @@ The portable ZIP includes `asset-pack/behaviors.rhai`. From source, copy [the bu
 
 ### Expedition powers
 
-In Expedition, open **Field kit → Powers**. Turn on **Cave dust**, equip **Ember drill** and fire into a wall underground. Try **Frost jet** on a pool or **Vault** to leap over an enemy. Hold left click to repeat when ready. Click **Blast** to switch back. **Snowfall**, **Cave dust** and **Harvest** can run together. All three start off.
+In Expedition, open **Field kit → Powers**. Turn on **Cave dust**, equip **Ember drill** and fire into a wall underground. Try **Frost jet** on a pool or **Vault** to leap over an enemy. Hold left click to repeat when ready. Click **Blast** to switch back. **Snowfall**, **Cave dust**, **Harvest** and **Second wind** can run together. All events start off.
 
 Edit [expedition.rhai](assets/expedition.rhai) for the actions and [expedition.json](assets/expedition.json) for the menu. The Bloom seeder and Rime ram use functions from the same file. See [Expedition scripts](SCRIPTING.md#expedition-scripts) to add an ability without rebuilding.
 

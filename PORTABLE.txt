@@ -24,6 +24,12 @@ Try Cave dust with Ember drill underground or Frost jet over water.
 Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
+ABILITY EDITOR
+Double-click ability-editor.bat. Launch Glacier bolt into the water,
+change the payload and try again. In World events, choose Second wind
+and click Hit player. Save pack writes expedition.json. Restart Expedition
+and open Field kit, then Powers, to try your edits. See ABILITIES.md.
+
 MATERIAL EDITOR
 Double-click material-editor.bat. Watch Moon dust mix with Water.
 Click Turns into, choose Gold and watch the particle counts change.

@@ -18,6 +18,13 @@ fn main() {
         return;
     }
     app::init_world(seed);
+    if app::arg("--ability-editor") {
+        macroquad::Window::from_config(
+            app::config("Strata / Ability editor", 1280, 800),
+            app::ability_editor(),
+        );
+        return;
+    }
     if app::arg("--check-world") {
         if let Err(e) = strata::worldgen::check(seed) {
             eprintln!("{e}");

@@ -27,6 +27,8 @@ try {
     Copy-Item -LiteralPath "world-editor.bat" -Destination "$out/world-editor.bat"
     Copy-Item -LiteralPath "entity-editor.bat" -Destination "$out/entity-editor.bat"
     Copy-Item -LiteralPath "material-editor.bat" -Destination "$out/material-editor.bat"
+    Copy-Item -LiteralPath "ability-editor.bat" -Destination "$out/ability-editor.bat"
+    Copy-Item -LiteralPath "ABILITIES.md" -Destination "$out/ABILITIES.md"
     Copy-Item -LiteralPath "MATERIALS.md" -Destination "$out/MATERIALS.md"
     Copy-Item -LiteralPath "ENTITIES.md" -Destination "$out/ENTITIES.md"
     Copy-Item -LiteralPath "SCRIPTING.md" -Destination "$out/SCRIPTING.md"

@@ -24,11 +24,34 @@ pub struct Signals {
     pub tick: usize,
 }
 
+/// A bounded player projectile. Hosts perform swept collision and apply the
+/// payload on impact or expiry. Speeds use pixels per second, life uses ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Projectile {
+    pub speed: i64,
+    pub gravity: i64,
+    pub damage: i64,
+    pub radius: i64,
+    pub count: i64,
+    pub life: i64,
+}
+impl Projectile {
+    pub fn valid(&self) -> bool {
+        (1..=240).contains(&self.speed)
+            && (-160..=160).contains(&self.gravity)
+            && (0..=100).contains(&self.damage)
+            && (0..=20).contains(&self.radius)
+            && (1..=32).contains(&self.count)
+            && (1..=300).contains(&self.life)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Effect {
     Steer(V),
     Attack,
     Jet(Kind, usize, f32),
+    Projectile(Kind, Projectile),
     Strike(f32),
     Boost(V),
     Heal(i32),
@@ -49,7 +72,7 @@ impl Actor {
         use Effect::*;
         let allowed = match effect {
             Steer(_) | Attack => self.role == Role::Creature,
-            Jet(..) | Strike(_) | Boost(_) => self.role == Role::Ability,
+            Jet(..) | Projectile(..) | Strike(_) | Boost(_) => self.role == Role::Ability,
             Heal(_) | Guard(_) => self.role != Role::Creature,
             Emit(..) => true,
         };
@@ -118,6 +141,30 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("attack", |a: &mut Actor| a.request(Effect::Attack))
         .register_fn("emit", Actor::emit)
         .register_fn("jet", Actor::jet)
+        .register_fn(
+            "projectile",
+            |a: &mut Actor,
+             name: &str,
+             speed: i64,
+             gravity: i64,
+             damage: i64,
+             radius: i64,
+             count: i64,
+             life: i64| {
+                let payload = Projectile {
+                    speed,
+                    gravity,
+                    damage,
+                    radius,
+                    count,
+                    life,
+                };
+                if !payload.valid() {
+                    return Err("Invalid projectile".into());
+                }
+                a.request(Effect::Projectile(material(name)?, payload))
+            },
+        )
         .register_fn("strike", |a: &mut Actor, r: i64| {
             a.request(Effect::Strike(limit(r, 20)? as f32))
         })

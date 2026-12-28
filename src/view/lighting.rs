@@ -286,6 +286,13 @@ impl Canvas {
                     };
                     source(m.pos - xy(offset), color * power);
                 }
+                for b in &g.powers.bolts {
+                    let [_, r, green, blue] = b.material.material().color.to_be_bytes();
+                    source(
+                        b.pos - g.viewport(),
+                        light(r as f32, green as f32, blue as f32) * 0.6,
+                    );
+                }
                 for s in &g.wildlife.shots {
                     source(
                         s.pos - xy(offset),

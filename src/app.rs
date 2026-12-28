@@ -18,6 +18,8 @@ pub use atlas::run as world_editor;
 mod log;
 mod performance;
 mod powers;
+mod spells;
+pub use spells::run as ability_editor;
 mod progress;
 mod sample;
 mod settings;

@@ -1,6 +1,6 @@
 use super::*;
-use crate::app::pack_files::{read, staged};
-use std::{fs, path::PathBuf};
+use crate::app::pack_files::{read, save_json};
+use std::path::PathBuf;
 
 struct Version {
     doc: Value,
@@ -114,24 +114,15 @@ impl Draft {
         Ok(index)
     }
     pub fn save(&mut self) -> Result<(), String> {
-        let path = self.root.join("materials.json");
-        if read(&path)? != self.original {
-            return Err("materials.json changed on disk. Reopen the editor before saving.".into());
-        }
         if !self.dirty() {
             return Ok(());
         }
-        let data = serde_json::to_string_pretty(self.doc()).unwrap() + "\n";
-        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
-        let tmp = staged(&self.root, &data).map_err(|e| e.to_string())?;
-        if let Some(old) = &self.original {
-            staged(&self.root, old)
-                .map_err(|e| e.to_string())?
-                .persist(path.with_extension("json.bak"))
-                .map_err(|e| format!("Backup failed / {e}"))?;
-        }
-        tmp.persist(&path).map_err(|e| e.to_string())?;
-        self.original = Some(data);
+        save_json(
+            &self.root,
+            "materials.json",
+            &self.current.doc,
+            &mut self.original,
+        )?;
         self.saved = self.doc().clone();
         // An ID exposed to other editors or saves must stay available.
         let count = self.saved["materials"].as_array().unwrap().len();
@@ -144,6 +135,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn create_copy_history_and_guarded_save() {
         let dir = tempfile::tempdir().unwrap();

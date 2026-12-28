@@ -5,7 +5,7 @@ use rhai::packages::{ArithmeticPackage, BasicIteratorPackage, LogicPackage, Pack
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, Scope, AST};
 use serde::{Deserialize, Serialize};
 mod actors;
-pub use actors::{Director, Effect, Role, Signals};
+pub use actors::{Director, Effect, Projectile, Role, Signals};
 
 const MAX_ACTIVE: usize = 64;
 type ResultRhai<T> = Result<T, Box<EvalAltResult>>;

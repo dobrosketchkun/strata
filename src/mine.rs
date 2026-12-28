@@ -195,6 +195,13 @@ impl Mine {
         Self::with_map(seed, worldgen::shared().clone())
     }
     fn with_map(seed: u32, map: Arc<worldgen::Map>) -> io::Result<Self> {
+        Self::from_world(
+            seed,
+            map,
+            World::with_options(SIZE, seed as u64, TERRAIN_OPTIONS),
+        )
+    }
+    pub(crate) fn from_world(seed: u32, map: Arc<worldgen::Map>, world: World) -> io::Result<Self> {
         Ok(Self {
             map,
             wildlife: Default::default(),
@@ -202,7 +209,7 @@ impl Mine {
             health: 100,
             grace: 0,
             hurt_flash: 0,
-            world: World::with_options(SIZE, seed as u64, TERRAIN_OPTIONS),
+            world,
             seed,
             pos: START,
             vel: V::ZERO,
@@ -273,6 +280,7 @@ impl Mine {
             self.tracer = None;
             self.cooldown = 0;
             self.powers.boost_ticks = 0;
+            self.powers.bolts.clear();
             self.camera = self.pos - v(0., 13.);
             self.vel = V::ZERO
         }
@@ -477,7 +485,6 @@ impl Mine {
         (i - 2..=i + 2).any(|x| (j - 10..j).any(|y| self.world.at((x, y)) != AIR))
     }
     fn movement(&mut self, input: Input) {
-        self.center();
         self.thrust = self.hover || input.lift || input.fly.is_some();
         if self.powers.boost_ticks > 0 {
             // Preserve the launch through hover braking. Use the ordinary collision sweep.
@@ -607,6 +614,12 @@ impl Mine {
         self.tracer = Some((p + self.origin, hit + self.origin, self.world.tick));
     }
     pub fn advance(&mut self, input: Input) {
+        if self.health > 0 {
+            self.center()
+        }
+        self.advance_local(input, &entities::catalog().rules)
+    }
+    pub(crate) fn advance_local(&mut self, input: Input, rules: &powers::Rules) {
         if self.health == 0 {
             return;
         }
@@ -621,11 +634,14 @@ impl Mine {
             self.boot = None
         }
         let equipped = self.powers.equipped().is_some();
-        self.cast(if input.kick.is_none() {
-            input.aim
-        } else {
-            None
-        });
+        self.cast_with(
+            if input.kick.is_none() {
+                input.aim
+            } else {
+                None
+            },
+            rules,
+        );
         if let Some(t) = input.kick {
             if self.boot.is_none() {
                 self.kick(t);
@@ -636,6 +652,7 @@ impl Mine {
             }
         }
         let player = self.pos - self.origin - v(0., 5.);
+        self.move_bolts();
         self.wildlife.colliders(&mut self.world);
         gameplay::advance(&mut self.world, Some((player, self.vel)));
         let (kills, hp) = (self.wildlife.kills, self.health);
@@ -647,7 +664,7 @@ impl Mine {
                 self.vel += push;
             }
         }
-        self.world_events(kills, hp);
+        self.world_events(kills, hp, rules);
     }
 }
 fn place(cells: &mut [u8], page: &Page, offset: V) {

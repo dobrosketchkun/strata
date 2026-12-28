@@ -251,35 +251,10 @@ impl State {
                 value,
                 limit,
                 replace,
-            } => {
-                text(title, 365., 305., 22, LIGHT);
-                if button(Rect::new(850., 351., 65., 40.), "Del", false, m)
-                    || is_key_pressed(KeyCode::Backspace)
-                {
-                    value.pop();
-                    *replace = false
-                }
-                while let Some(ch) = get_char_pressed() {
-                    if ch.is_control() {
-                        continue;
-                    }
-                    if *replace {
-                        value.clear();
-                        *replace = false
-                    }
-                    if value.chars().count() < *limit {
-                        value.push(ch)
-                    }
-                }
-                let r = Rect::new(365., 351., 474., 40.);
-                frame(r);
-                fit(value, r, 20, if *replace { TEAL } else { LIGHT });
-                text("Type to replace the value", 365., 418., 16, DIM);
-                if button(Rect::new(679., 409., 110., 41.), "Cancel", false, m) {
-                    self.dialog = None
-                } else if button(Rect::new(799., 409., 116., 41.), "Apply", true, m)
-                    || is_key_pressed(KeyCode::Enter)
-                {
+            } => match edit_text(m, title, value, *limit, replace) {
+                None => return Ok(()),
+                Some(false) => self.dialog = None,
+                Some(true) => {
                     let value = value.trim();
                     if matches!(*key, "copy" | "liquid" | "grain" | "gas") {
                         let index = d.create(key, self.selected, value)?;
@@ -292,7 +267,7 @@ impl State {
                     }
                     self.dialog = None;
                 }
-            }
+            },
             Dialog::Pick(pick) => {
                 let pick = *pick;
                 frame(Rect::new(119., 63., 1042., 666.));
@@ -313,30 +288,9 @@ impl State {
                     Pick::Decay => Some(("", "Air")),
                     _ => None,
                 };
-                let mut chosen = None;
-                if let Some((id, label)) = extra {
-                    if button(Rect::new(767., 82., 240., 38.), label, false, m) {
-                        chosen = Some(id)
-                    }
-                }
-                for (i, info) in d.pack().materials().iter().enumerate() {
-                    let x = 145. + (i % 5) as f32 * 200.;
-                    let y = 138. + (i / 5) as f32 * 44.;
-                    let r = Rect::new(x, y, 189., 39.);
-                    let can =
-                        info.id != self.a(d) || !matches!(pick, Pick::Thermal(_) | Pick::Into(_));
-                    if face(r, false, m) && can {
-                        chosen = Some(info.id.as_str())
-                    }
-                    panel(Rect::new(x + 10., y + 11., 16., 16.), info.color);
-                    fit(
-                        &info.name,
-                        Rect::new(x + 29., y, 155., 39.),
-                        17,
-                        if can { LIGHT } else { DIM },
-                    );
-                }
-                if let Some(id) = chosen.map(str::to_owned) {
+                let exclude = matches!(pick, Pick::Thermal(_) | Pick::Into(_)).then(|| self.a(d));
+                let chosen = material_grid(m, d.pack(), extra, exclude);
+                if let Some(id) = chosen {
                     self.choose(d, pick, &id)?;
                     self.dialog = None;
                 }

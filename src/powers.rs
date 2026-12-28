@@ -8,6 +8,7 @@ use crate::{
     *,
 };
 use serde::{Deserialize, Serialize};
+mod recipe;
 
 pub(crate) const BOOK: &str = include_str!("../assets/expedition.json");
 pub(crate) const SOURCE: &str = include_str!("../assets/expedition.rhai");
@@ -16,6 +17,8 @@ const BOOST_TICKS: u8 = 12;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
+    #[serde(default)]
+    visual: Option<recipe::Recipe>,
     pub script: String,
     pub name: String,
     pub hint: String,
@@ -68,7 +71,14 @@ impl Rules {
                         entry.script
                     ));
                 }
-                check(&entry.script, role)?;
+                if let Some(visual) = &entry.visual {
+                    Instance::new(&entry.script)?;
+                    if visual.is_cast() != (role == Role::Ability) {
+                        return Err(format!("Invalid trigger for {}", entry.script));
+                    }
+                } else {
+                    check(&entry.script, role)?;
+                }
             }
         }
         for c in creatures {
@@ -81,6 +91,22 @@ impl Rules {
             abilities,
             events,
         })
+    }
+    fn run(&self, role: Role, s: &mut Instance, signals: Signals) -> Vec<Effect> {
+        let entries = if role == Role::Ability {
+            &self.abilities
+        } else {
+            &self.events
+        };
+        if let Some(recipe) = entries
+            .iter()
+            .find(|e| e.script == s.name)
+            .and_then(|e| e.visual.as_ref())
+        {
+            recipe.run(s, &signals)
+        } else {
+            self.director.run(role, s, signals)
+        }
     }
 }
 
@@ -230,6 +256,8 @@ mod tests {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Powers {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) bolts: Vec<recipe::Bolt>,
     #[serde(default)]
     pub(crate) boost_ticks: u8,
     equipped: Option<String>,
@@ -252,7 +280,10 @@ impl Powers {
         self.equipped = None;
     }
     pub fn equip(&mut self, name: &str) -> Result<(), String> {
-        if !catalog().rules.abilities.iter().any(|e| e.script == name) {
+        self.equip_with(name, &catalog().rules)
+    }
+    pub(crate) fn equip_with(&mut self, name: &str, rules: &Rules) -> Result<(), String> {
+        if !rules.abilities.iter().any(|e| e.script == name) {
             return Err(format!("Unknown ability {name}"));
         }
         if !self.abilities.iter().any(|s| s.name == name) {
@@ -264,8 +295,14 @@ impl Powers {
     pub fn active(&self, name: &str) -> bool {
         self.events.iter().any(|s| s.name == name)
     }
+    pub(crate) fn event(&self, name: &str) -> Option<&Instance> {
+        self.events.iter().find(|s| s.name == name)
+    }
     pub fn toggle(&mut self, name: &str) -> Result<(), String> {
-        if !catalog().rules.events.iter().any(|e| e.script == name) {
+        self.toggle_with(name, &catalog().rules)
+    }
+    pub(crate) fn toggle_with(&mut self, name: &str, rules: &Rules) -> Result<(), String> {
+        if !rules.events.iter().any(|e| e.script == name) {
             return Err(format!("Unknown event {name}"));
         }
         if self.active(name) {
@@ -283,7 +320,8 @@ impl Powers {
                     .enumerate()
                     .all(|(i, s)| s.valid() && !entries[..i].iter().any(|b| b.name == s.name))
         };
-        self.boost_ticks <= BOOST_TICKS
+        self.bolts_valid()
+            && self.boost_ticks <= BOOST_TICKS
             && valid(&self.abilities)
             && valid(&self.events)
             && (self.equipped.is_none() || self.equipped().is_some())
@@ -340,7 +378,11 @@ impl Mine {
             ..Signals::default()
         }
     }
-    pub(crate) fn cast(&mut self, target: Option<V>) {
+    #[cfg(test)]
+    fn cast(&mut self, target: Option<V>) {
+        self.cast_with(target, &catalog().rules)
+    }
+    pub(crate) fn cast_with(&mut self, target: Option<V>, rules: &Rules) {
         self.powers.cooldowns();
         let (Some(t), Some(id)) = (target, &self.powers.equipped) else {
             return;
@@ -361,13 +403,13 @@ impl Mine {
         else {
             return;
         };
-        let actions = catalog().rules.director.run(Role::Ability, s, signals);
+        let actions = rules.run(Role::Ability, s, signals);
         for action in actions {
             self.resolve(action, t);
         }
     }
 
-    pub(crate) fn world_events(&mut self, before_kills: u32, before_health: i32) {
+    pub(crate) fn world_events(&mut self, before_kills: u32, before_health: i32, rules: &Rules) {
         let region = self.map.at(self.pos.y as i32).index;
         let prev = self.powers.previous_region.replace(region);
         if self.powers.events.is_empty() || self.health == 0 {
@@ -387,12 +429,7 @@ impl Mine {
         };
         let mut pending = Vec::new();
         for s in &mut self.powers.events {
-            pending.extend(
-                catalog()
-                    .rules
-                    .director
-                    .run(Role::Event, s, signals.clone()),
-            );
+            pending.extend(rules.run(Role::Event, s, signals.clone()));
         }
         for action in pending {
             self.resolve(action, self.pos);
@@ -407,6 +444,7 @@ impl Mine {
             ..Default::default()
         };
         match action {
+            Effect::Projectile(kind, spec) => self.powers.launch(center, target, kind, spec),
             Effect::Strike(radius) => self.strike(target, radius),
             Effect::Jet(kind, n, speed) => {
                 let dir = (target - center).normalize_or_zero();

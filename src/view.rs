@@ -773,6 +773,16 @@ impl Canvas {
             }
         }
         self.shots(&g.wildlife.shots, offset);
+        for shot in &g.powers.bolts {
+            let p = shot.pos - g.viewport();
+            let id = PARTICLE_ID + shot.material as u8;
+            let c = shot.material.material().color;
+            self.line(p - shot.vel.normalize_or_zero() * 6., p, c, id);
+            for d in solids::DIR {
+                self.put(cell(p + xy(d)), c, id)
+            }
+            self.put(cell(p), 0xfffee2, id);
+        }
     }
     pub(crate) fn shots(&mut self, shots: &[monsters::Shot], offset: V) {
         for s in shots {
