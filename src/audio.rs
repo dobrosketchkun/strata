@@ -23,6 +23,10 @@ use std::sync::{
 const VOICES: usize = 20;
 const COUNT: usize = Cue::ALL.len();
 
+fn enabled(cue: Cue, material_sounds: bool) -> bool {
+    material_sounds || !matches!(cue, Splash | Ignition | Fire)
+}
+
 #[derive(Clone, Copy)]
 struct Request {
     cue: Cue,
@@ -33,6 +37,7 @@ struct Request {
 
 #[derive(Default)]
 struct Scene {
+    material_sounds: bool,
     pending: [Option<Request>; COUNT],
     cooldown: [u16; COUNT],
     listener: V,
@@ -41,7 +46,7 @@ struct Scene {
 impl Scene {
     fn emit(&mut self, cue: Cue, point: V, strength: f32) {
         let slot = cue as usize;
-        if self.cooldown[slot] != 0 {
+        if self.cooldown[slot] != 0 || !enabled(cue, self.material_sounds) {
             return;
         }
         let delta = point - self.listener;
@@ -103,7 +108,7 @@ impl Scene {
         }
         // Sample moving water and persistent fire five times a second.
         // Require a group so isolated dust-sized droplets stay quiet.
-        if w.tick.is_multiple_of(12) {
+        if self.material_sounds && w.tick.is_multiple_of(12) {
             let mut groups = [(0usize, V::ZERO); 2];
             for p in &w.p {
                 let i = match p.kind {
@@ -281,7 +286,7 @@ pub struct Audio {
 }
 impl Audio {
     pub fn new(muted: bool) -> Self {
-        assets::get();
+        let material_sounds = assets::get().material_sounds;
         let (tx, rx) = sync_channel(64);
         let controls = Arc::new(Controls::default());
         controls.volume.store(if muted { 0 } else { 2 }, Relaxed);
@@ -292,7 +297,10 @@ impl Audio {
             _stream: stream,
             tx,
             controls,
-            scene: Scene::default(),
+            scene: Scene {
+                material_sounds,
+                ..Scene::default()
+            },
         }
     }
     pub fn volume(&self) -> Option<u8> {
@@ -315,7 +323,7 @@ impl Audio {
     }
 }
 
-/// Render all registered cues through the gameplay mixer without opening a device.
+/// Render enabled cues through the gameplay mixer without opening a device.
 pub fn preview(path: &std::path::Path) -> Result<(), hound::Error> {
     let spec = hound::WavSpec {
         channels: 2,
@@ -327,6 +335,9 @@ pub fn preview(path: &std::path::Path) -> Result<(), hound::Error> {
     let mut mixer = Mixer::new(spec.sample_rate);
     let mut frames = 0;
     for &cue in Cue::ALL {
+        if !enabled(cue, assets::get().material_sounds) {
+            continue;
+        }
         println!("{:5.2}s   {cue:?}", frames as f32 / spec.sample_rate as f32);
         mixer.play(Request {
             cue,
@@ -356,6 +367,43 @@ mod tests {
     use crate::{gameplay, scenes, world::Tool};
 
     #[test]
+    fn material_audio_requires_opt_in_in_both_apps() {
+        let mut mine = Mine::new(37);
+        let p = mine.pos - mine.origin - v(0., 5.);
+        mine.wildlife.events.push(Encounter::Splash(p));
+        let mut w = World::new((80, 70), 7);
+        w.add(v(20., 20.), Kind::Oil);
+        w.p[0].exposure = 0.45;
+        w.advance(None);
+        for material_sounds in [false, true] {
+            let mut scene = Scene {
+                material_sounds,
+                ..Scene::default()
+            };
+            scene.collect(&w, None);
+            assert_eq!(scene.pending[Ignition as usize].is_some(), material_sounds);
+            scene.collect(&mine.world, Some(&mine));
+            assert_eq!(scene.pending[Splash as usize].is_some(), material_sounds);
+        }
+        w.tick = 12;
+        w.fill(30, 30, 8, 8, Kind::Water);
+        w.fill(40, 30, 8, 8, Kind::Fire);
+        for q in &mut w.p {
+            q.vel.y = 60.;
+        }
+        for material_sounds in [false, true] {
+            let mut scene = Scene {
+                material_sounds,
+                ..Scene::default()
+            };
+            scene.collect(&w, None);
+            for cue in [Fire, Splash] {
+                assert_eq!(scene.pending[cue as usize].is_some(), material_sounds);
+            }
+        }
+    }
+
+    #[test]
     fn blast_is_heard_once_per_batch_and_again_after_cooldown() {
         let mut w = World::new((128, 64), 37);
         let mut scene = Scene::default();
@@ -383,6 +431,7 @@ mod tests {
             scene.flush(w.tick, |r| cues.push(r.cue));
         }
         assert!(cues.contains(&Impact));
+        assert!(!cues.contains(&Splash));
         assert_eq!(cues.iter().filter(|&&c| c == Axle).count(), 1);
     }
     #[test]

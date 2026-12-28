@@ -56,6 +56,8 @@ struct Sound {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default)]
+    material_sounds: bool,
     creatures: HashMap<Species, Art>,
     sounds: HashMap<Cue, Sound>,
 }
@@ -71,6 +73,7 @@ pub struct Clip {
     pub cooldown: u16,
 }
 pub struct Assets {
+    pub material_sounds: bool,
     pub creatures: HashMap<Species, Art>,
     pub sounds: HashMap<Cue, Clip>,
 }
@@ -110,8 +113,11 @@ fn decode(bytes: &[u8]) -> Result<Sample, String> {
 
 impl Assets {
     fn parse(json: &str, read: impl Fn(&str) -> Result<Sample, String>) -> Result<Self, String> {
-        let Manifest { creatures, sounds } =
-            serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let Manifest {
+            creatures,
+            sounds,
+            material_sounds,
+        } = serde_json::from_str(json).map_err(|e| e.to_string())?;
         use Species::*;
         for kind in [Tick, Ox, Wing, Eye, Spitter, Wisp, Puff, Drake] {
             let art = creatures
@@ -163,6 +169,7 @@ impl Assets {
             );
         }
         Ok(Self {
+            material_sounds,
             creatures,
             sounds: clips,
         })
@@ -224,6 +231,15 @@ mod tests {
     #[test]
     fn bundled_bank_is_complete_and_shares_samples() {
         let pack = Assets::bundled();
+        assert!(!pack.material_sounds);
+        for art in pack.creatures.values() {
+            for material in [Cue::Splash, Cue::Ignition, Cue::Fire] {
+                assert!(!Arc::ptr_eq(
+                    &pack.sounds[&art.attack].sample,
+                    &pack.sounds[&material].sample
+                ));
+            }
+        }
         assert_eq!(pack.creatures.len(), crate::monsters::NAMES.len());
         for clip in pack.sounds.values() {
             assert!(clip.sample.pcm.iter().any(|x| x.abs() > 0.02));
@@ -248,6 +264,7 @@ mod tests {
         }
         doc["creatures"]["Tick"]["colors"][0] = "123456".into();
         doc["creatures"]["Tick"]["attack"] = "wisp".into();
+        doc["material_sounds"] = true.into();
         write(&doc);
         assert!(Assets::load(root).is_err());
         fs::write(
@@ -256,6 +273,7 @@ mod tests {
         )
         .unwrap();
         let pack = Assets::load(root).unwrap();
+        assert!(pack.material_sounds);
         assert_eq!(pack.creatures[&Species::Tick].attack, Cue::Wisp);
         assert_eq!(pack.creatures[&Species::Tick].colors[0], 0x123456);
         assert!(Arc::ptr_eq(

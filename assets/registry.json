@@ -1,4 +1,5 @@
 {
+  "material_sounds": false,
   "sounds": {
     "impact": {"file":"sounds/impact.wav","gain":0.72,"pitch":1,"cooldown":7},
     "fracture": {"file":"sounds/snap.wav","gain":1,"pitch":0.73,"cooldown":7},
@@ -13,8 +14,8 @@
     "tick": {"file":"sounds/shriek.wav","gain":0.58,"pitch":1.55,"cooldown":9},
     "ox": {"file":"sounds/impact.wav","gain":0.8,"pitch":0.55,"cooldown":10},
     "wing": {"file":"sounds/shriek.wav","gain":0.66,"pitch":1.16,"cooldown":9},
-    "eye": {"file":"sounds/ignite.wav","gain":0.53,"pitch":1.95,"cooldown":9},
-    "spitter": {"file":"sounds/splash.wav","gain":0.65,"pitch":1.55,"cooldown":9},
+    "eye": {"file":"sounds/thump.wav","gain":0.53,"pitch":1.95,"cooldown":9},
+    "spitter": {"file":"sounds/snap.wav","gain":0.85,"pitch":1.55,"cooldown":9},
     "wisp": {"file":"sounds/ice.wav","gain":1,"pitch":1.13,"cooldown":9},
     "puff": {"file":"sounds/kick.wav","gain":0.62,"pitch":1.46,"cooldown":9},
     "drake": {"file":"sounds/shriek.wav","gain":1,"pitch":0.62,"cooldown":9}
