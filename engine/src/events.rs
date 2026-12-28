@@ -41,6 +41,10 @@ pub enum Event {
         fuel: Fuel,
         point: V,
     },
+    Blast {
+        point: V,
+        radius: f32,
+    },
     Fractured {
         id: ObjectId,
         point: V,

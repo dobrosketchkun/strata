@@ -52,7 +52,7 @@ The JSON format has a version number and named materials. It supports lab terrai
 
 - `Piece::id()` returns a process-local `ObjectId`. Use `world.pose(id)` to query an active object. For streaming, `Rigid::suspend` and `resume` preserve identity without reporting destruction or creation.
 - Read `world.events()` after each `advance`, including every catch-up tick. The slice lasts until the next advance. Commands apply immediately. Their events appear in the next completed batch. Positions are local to the active window at event time.
-- Events cover creation, new rigid contacts, ignition, fracture, removal and axle release. A fracture retires the original ID and reports IDs for the new rigid fragments. Individual particles and static terrain have no object IDs.
+- Events cover creation, new rigid contacts, ignition, blasts, fracture, removal and axle release. A fracture retires the original ID and reports IDs for the new rigid fragments. Individual particles and static terrain have no object IDs.
 - `world.apply(Command::ReleaseAxle(id))`, `Command::Impulse` and `Command::Remove` return false if the object is unavailable. The switch rule requires a surviving switch and an active, pinned target. Hits on an unloaded connection are not replayed later.
 - `Piece::target` holds one optional reference. Version 1 JSON stores it as a zero-based index in the local body list, only when both ends were captured. Existing files with no links remain valid. Moves keep identity. Copies, scene loads, undo and test runs instantiate fresh IDs. Stopping a playtest restores the original world.
 
@@ -73,6 +73,14 @@ The [lighting pass](src/view/lighting.rs) runs after particles, terrain and movi
 Diffuse light uses a world-aligned grid of 4 × 4 pixels. Each cell keeps the strongest source per color channel. Two sweeps propagate light through air and attenuate it in smoke, steam and water. Opaque cells receive light but pass on only their own emission. Bilinear sampling softens the result. This bounds the cost of a full lava lake but can soften thin shadows or leak light when an emitter and a wall share a cell. Sources outside the canvas are omitted.
 
 The miner's headlamp traces a separate fan of rays up to 96 pixels against the full-resolution material IDs. A one-pixel shutter can block the beam. The light map and beam buffers are reused between frames. Saves contain no lighting cache. A short-lived shot tracer is cosmetic and clears on reload.
+
+## Asset registry and sound
+
+The [desktop registry](src/assets.rs) validates creature sprites, palettes, attack mappings and sound definitions once per process. It shares decoded samples by filename. The default pack is embedded in both executables. See the [pack guide](README.md#make-an-asset-pack) for overrides. The stock effects use original Sound recordings trimmed, filtered, faded and converted to mono PCM. Eleven samples supply eighteen cues through different speeds and gains.
+
+The [sound system](src/audio.rs) reads each completed simulation tick, including catch-up ticks. A blast is reported once by the engine at the cut. Creature attacks, deaths and projectile splashes come from Expedition. The host also checks for groups of falling water and burning particles every twelve ticks. These two sounds approximate sustained activity. They do not trace individual droplet impacts.
+
+Only the loudest instance of each cue per tick reaches its cooldown check. A bounded channel carries playback requests to the CPAL output callback. It resamples and pans up to twenty voices, replacing a quieter voice when full. Audio uses no simulation randomness. In-flight sounds and creature event batches are transient. Headless benchmarks skip playback and audio event collection. The interactive monitor includes collection in game time, but excludes the separate audio callback.
 
 ## Performance measurements
 
@@ -143,7 +151,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 2 | **A gameplay API.** First version available for rigid objects and material ignition. | Make a gate open on impact using game code. No change to the particle solver or Rapier wrapper is needed. |
 | 3 | **Durable saves.** Expedition saves per seed, verifies each checkpoint and keeps a backup. | Break a chain, leave a spinning wheel behind, quit and resume. Check the chain, angle, motion and player state after returning. |
 | 4 | **Performance tools.** Both applications have a live monitor. Expedition has uncapped and paced CPU benchmarks. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
-| 5 | **Presentation and distribution.** Both apps have lighting and visual effects. Add an asset registry, animation and sound driven by events, input preferences and a packaged build. | Launch on a clean computer without Cargo. Swap a creature's art and sounds without editing the physics. |
+| 5 | **Presentation and distribution.** Both apps have lighting, visual effects, sound and an asset registry. Add editable animation, input preferences and a packaged build. | Launch on a clean computer without Cargo. Swap a creature's art and sounds without editing the physics. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

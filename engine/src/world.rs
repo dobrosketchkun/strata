@@ -356,6 +356,10 @@ impl World {
         };
         if tool == Blast {
             self.blasts.push((p, r, self.tick));
+            self.rigid.pending.push(Event::Blast {
+                point: p,
+                radius: r,
+            });
             if self.options.incendiary_blasts {
                 self.shockwaves.push((p, r));
             }

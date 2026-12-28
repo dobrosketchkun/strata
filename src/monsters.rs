@@ -7,7 +7,7 @@ use crate::{
 use std::collections::HashMap;
 use Species::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Species {
     Tick,
@@ -94,11 +94,19 @@ pub struct Shot {
 }
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Wildlife {
+    #[serde(skip)]
+    pub(crate) events: Vec<Encounter>,
     pub mobs: Vec<Monster>,
     pub shots: Vec<Shot>,
     #[serde(with = "crate::mine::save::cell_map")]
     frozen: HashMap<Cell, Vec<Monster>>,
     pub kills: u32,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum Encounter {
+    Attack(Species, V),
+    Death(V),
+    Splash(V),
 }
 
 fn blocked(w: &World, p: V, half: V) -> bool {
@@ -329,7 +337,13 @@ impl Monster {
             }
         }
     }
-    fn update(&mut self, w: &mut World, player: V, shots: &mut Vec<Shot>) -> Option<(i32, V)> {
+    fn update(
+        &mut self,
+        w: &mut World,
+        player: V,
+        shots: &mut Vec<Shot>,
+        events: &mut Vec<Encounter>,
+    ) -> Option<(i32, V)> {
         let d = player - self.pos;
         let distance = d.length();
         self.phase += 0.09;
@@ -366,6 +380,7 @@ impl Monster {
             self.windup -= 1;
             if self.windup == 0 {
                 self.attack(shots);
+                events.push(Encounter::Attack(self.kind, self.pos));
             }
         } else if self.dash == 0 {
             if (goal.x - self.pos.x).abs() > 0.5 {
@@ -631,6 +646,7 @@ impl Wildlife {
         }
     }
     pub fn tick(&mut self, w: &mut World, player: V) -> Option<(i32, V)> {
+        self.events.clear();
         let mut hit = None;
         for (p, r) in w.shockwaves.drain(..) {
             for m in &mut self.mobs {
@@ -677,7 +693,7 @@ impl Wildlife {
                 if m.wound > 0 {
                     m.bleed(w);
                 }
-                if let Some(strike) = m.update(w, player, &mut self.shots) {
+                if let Some(strike) = m.update(w, player, &mut self.shots, &mut self.events) {
                     hit = Some(strike)
                 }
             }
@@ -701,6 +717,7 @@ impl Wildlife {
                         || s.material.hot() && matches!(q.kind, Kind::Blood | Kind::Brine))
                         && q.p.distance_squared(s.pos) < 1.2 * 1.2
                 }) {
+                    self.events.push(Encounter::Splash(s.pos));
                     if s.material == Kind::Frost {
                         *q = Particle::new(q.p, Kind::Snow, w.rng.f32());
                         w.add(s.pos, Kind::Frost);
@@ -735,6 +752,7 @@ impl Wildlife {
                 return true;
             }
             self.kills += 1;
+            self.events.push(Encounter::Death(m.pos));
             m.remains(w);
             false
         });

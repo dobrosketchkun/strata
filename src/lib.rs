@@ -5,6 +5,8 @@ pub use engine::{
 };
 pub use strata_engine as engine;
 pub mod app;
+mod assets;
+mod audio;
 pub mod checks;
 pub mod gameplay;
 pub mod mine;

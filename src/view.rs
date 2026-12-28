@@ -635,16 +635,8 @@ impl Canvas {
             }
             let (x, y) = cell(pos);
             let id = 35 + m.kind as u8;
-            let (base, bright, shadow, eye) = match m.kind {
-                Tick => (0xb04151, 0xff7961, 0x63203a, 0xffed92),
-                Ox => (0x855752, 0xcc8968, 0x453043, 0xff492b),
-                Wing => (0x974fb5, 0xf995d8, 0x522766, 0x98ffdf),
-                Eye => (0xcd432c, 0xff992b, 0x76253e, 0xfff097),
-                Spitter => (0x489749, 0xb1d72f, 0x1e5550, 0xf6fa8c),
-                Wisp => (0x2abce4, 0xbcfaff, 0x20619d, 0xffffff),
-                Puff => (0xce4f98, 0xffb6cf, 0x652b62, 0xfffa8b),
-                Drake => (0xe45126, 0xffb52b, 0x6a2234, 0xfffb83),
-            };
+            let art = &crate::assets::get().creatures[&m.kind];
+            let [base, bright, shadow, eye] = art.colors;
             let pulse = m.windup > 0 && m.windup % 8 < 4;
             let bob = (m.phase * 1.4).sin().round() as i32;
             let step = (m.phase * 3.).sin().round() as i32;
@@ -664,74 +656,7 @@ impl Canvas {
                     id,
                 )
             };
-            let sprite: &[&str] = match m.kind {
-                Wisp => &[
-                    "...hh...", "..#hh#..", ".#hbbh#.", "#bbEEbb#", "#sbEEbs#", ".#sbbs#.",
-                    "..#ss#..", "...h#...",
-                ],
-                Puff => &[
-                    "...####...",
-                    "..#hbbh#..",
-                    ".#bbhhbb#.",
-                    "#hbbbbbbh#",
-                    "#bbsbsbsb#",
-                    ".##ssss##.",
-                    "..#hEEh#..",
-                    "..#bbbs#..",
-                    "..#s##s#..",
-                    "..##..##..",
-                ],
-                Drake => &[
-                    "......h...h.....",
-                    "....h#b#.#b#..h.",
-                    "...#bbbh#bbb##b#",
-                    "..#hbbbbbbhbEEb#",
-                    "##bbbbssbbbsbbb#",
-                    "bsbbssbbssb####.",
-                    "#sssbbsbbsshbb#.",
-                    "..##ss##ss####..",
-                    "...#b#..#b#.....",
-                    "...###..###.....",
-                ],
-                Tick => &[".####.", "#bbhh#", "#sbbEe", "#ss#h#"],
-                Ox => &[
-                    "...#####.........",
-                    "..#hhhhh##..#..#.",
-                    ".#bhhbbbb###h##h#",
-                    "#hbbsbbbhbbbhbbh#",
-                    "#bbssbbbbbbsbssb#",
-                    "#bsssbbsbbb#EE#b#",
-                    "#sssssbssbbsssb##",
-                    ".#sssss##ssbbbhh#",
-                    "..##ss#..#ss###.#",
-                    "....##....##.....",
-                ],
-                Wing => &[
-                    "..###...", "..#hb##.", ".#bhbbh#", "#ssb#EE#", ".#ssbb#.", "..###h..",
-                ],
-                Eye => &[
-                    "..#...#...",
-                    "..b###b...",
-                    ".#bhhhh#..",
-                    "#bhs##sh#.",
-                    "#bs#EEE#b#",
-                    "#bs#E#E#b#",
-                    "#bs#EEE#b#",
-                    ".#bs##sb#.",
-                    "..#bbbb#..",
-                    "...####...",
-                ],
-                Spitter => &[
-                    "..######...",
-                    ".#hbhhbh#..",
-                    "#hbbbbbbh#.",
-                    "#bsshhssb##",
-                    ".#s#EE#sbEh",
-                    "..#ssssbb##",
-                    "..#sbsbs#..",
-                    ".##s###s##.",
-                ],
-            };
+            let sprite = &art.sprite;
             let crouch = if m.windup > 0 && matches!(m.kind, Tick | Ox | Puff | Drake) {
                 1
             } else {

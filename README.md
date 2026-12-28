@@ -4,12 +4,28 @@ Strata is a Rust engine for 2D worlds made of particles and destructible solids.
 
 ## Run the apps
 
-Use a stable Rust toolchain. Cargo downloads locked dependencies on first launch. Use release builds for interactive play.
+Use a stable Rust toolchain. Cargo downloads locked dependencies on first launch. Use release builds for interactive play. On Linux, the desktop audio backend needs ALSA development headers and pkg-config to build.
 
 | Application | Windows | Cargo |
 | --- | --- | --- |
 | Matter sandbox | Double-click `run.bat` | `cargo run --locked --release --bin main` |
 | The Sump | Double-click `expedition.bat` | `cargo run --locked --release --bin expedition` |
+
+## Sound and creature art
+
+Click the speaker in either app to cycle through three volume levels and mute. Both start at medium volume. Use `--mute` to start quietly. If the default device is unavailable, the speaker reads **N/A** and play continues silently.
+
+Try `run.bat --scene 19` to hear the falling weight hit the plate, the latch release and the water spill. In Expedition, kick the crate, blast a support or move past the reservoir to hear creatures attack. Distance from the miner affects volume, and stereo placement follows the source. The Lab pans across the tank.
+
+Run `run.bat --sound-check` to write a preview of every sound to `target/previews/sounds.wav`. The console lists the cue times. This works without a sound device.
+
+### Make an asset pack
+
+Both programs include the stock [registry](assets/registry.json) and WAV files. To experiment without rebuilding, copy the `assets` folder to `asset-pack` alongside the launchers. Alternatively set `STRATA_ASSETS` to the path of a pack directory. Restart the app after editing the copy. A missing or invalid custom asset causes the whole pack to fall back to the built-in set and logs the reason.
+
+1. In `asset-pack/registry.json`, find `creatures.Ox`. Change its first color to `30fe99` and its `attack` to `wisp`. Launch Expedition and check the ox to the right of the starting reservoir.
+2. Sprite rows use `.` for transparency, `#` for outline, and `b`, `h`, `s` and `E` for the four palette entries in order. Keep rows equally wide and within 32 × 32 pixels. The original dimensions work best because collision shapes and animated appendages stay fixed.
+3. To replace a cue, put a WAV under `asset-pack/sounds/` and change its `file` in `sounds`. Use 16-bit PCM, mono or stereo, 8–96 kHz and up to four seconds. Stereo sources are mixed down before positional playback. Adjust `gain` (0–2), `pitch` (0.25–3, also changes speed) and `cooldown` (minimum ticks between plays at 60 Hz). Run the sound check again to audition the change.
 
 ## Use the engine
 

@@ -12,6 +12,12 @@ mod performance;
 mod progress;
 mod ui;
 use ui::*;
+pub fn sound_check() {
+    let path = std::path::Path::new("target/previews/sounds.wav");
+    std::fs::create_dir_all(path.parent().unwrap()).expect("create preview folder");
+    audio::preview(path).expect("write sound preview");
+    println!("Saved {}", path.display());
+}
 pub fn arg(key: &str) -> bool {
     std::env::args().any(|s| s == key)
 }
@@ -46,6 +52,7 @@ pub fn config(title: &str, w: i32, h: i32) -> Conf {
     }
 }
 pub async fn sandbox() {
+    let mut audio = audio::Audio::new(arg("--mute"));
     let mut n = number("--scene", 1).clamp(1, EXPERIMENTS.len() as i64) as usize;
     let mut w = scene(n);
     let mut canvas = Canvas::new(w.size);
@@ -131,9 +138,9 @@ pub async fn sandbox() {
         } else {
             ("RUNNING", TEAL)
         };
-        panel(Rect::new(866., 18., 114., 34.), PANEL);
-        panel(Rect::new(879., 32., 7., 7.), ink);
-        text(state, 896., 26., 15, ink);
+        panel(Rect::new(864., 18., 74., 34.), PANEL);
+        fit(state, Rect::new(864., 18., 74., 34.), 14, ink);
+        speaker(&audio, Rect::new(944., 18., 36., 34.), m);
         frame(Rect::new(18., 74., 964., 544.));
         if w.tick == 0 {
             log.clear()
@@ -384,6 +391,7 @@ pub async fn sandbox() {
         }
         for _ in 0..clock.due(dt as f64, paused, step) {
             gameplay::advance(&mut w, None);
+            audio.tick(&w, None);
             log.record(&w);
         }
         if let Some(p) = &mut probe {
@@ -526,6 +534,7 @@ fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::
 }
 
 pub async fn expedition(seed: u32) {
+    let mut audio = audio::Audio::new(arg("--mute"));
     let mut frames = 0;
     prevent_quit();
     let (mut progress, mut g, resumed) = progress::Progress::start(seed);
@@ -611,6 +620,7 @@ pub async fn expedition(seed: u32) {
         panel(Rect::new(0., 648., 1152., 68.), PANEL);
         panel(Rect::new(0., 648., 1152., 2.), LINE);
         monitor.toggle(Rect::new(441., 654., 84., 29.), m);
+        speaker(&audio, Rect::new(531., 654., 36., 29.), m);
         if !kit {
             monitor.slide(m);
         }
@@ -716,7 +726,10 @@ pub async fn expedition(seed: u32) {
         let key = is_key_down;
         let running = !paused && !kit && !down;
         let mut probe = monitor.begin(frame_start, &mut g.world, running);
-        for _ in 0..clock.due(get_frame_time() as f64, paused || kit, false) {
+        for _ in 0..clock.due(get_frame_time() as f64, !running, false) {
+            if g.health == 0 {
+                break;
+            }
             let before = g.origin;
             let mut aim = queued
                 .take()
@@ -748,6 +761,7 @@ pub async fn expedition(seed: u32) {
                 }),
                 aim,
             });
+            audio.tick(&g.world, Some(&g));
             if let Some(p) = &mut probe {
                 p.streamed(before, &g);
             }
@@ -847,9 +861,9 @@ pub async fn expedition(seed: u32) {
         show_mouse(!inside || down);
         if inside && !down {
             let (name, c) = canvas.inspect(cell(g.zoom.pixel(m)));
-            panel(Rect::new(532., 663., 14., 14.), c);
-            draw_rectangle_lines(532., 663., 14., 14., 1., color(DIM));
-            fit(name, Rect::new(551., 656., 172., 27.), 17, AMBER);
+            panel(Rect::new(575., 663., 14., 14.), c);
+            draw_rectangle_lines(575., 663., 14., 14., 1., color(DIM));
+            fit(name, Rect::new(592., 656., 136., 27.), 17, AMBER);
             for d in [V::X, -V::X, V::Y, -V::Y] {
                 let p = m + d * 4.;
                 let q = m + d * 10.;
@@ -859,7 +873,7 @@ pub async fn expedition(seed: u32) {
         if !inside {
             fit(
                 if kick_mode { "Kick" } else { TOOLS[tool] },
-                Rect::new(532., 656., 191., 27.),
+                Rect::new(571., 656., 157., 27.),
                 17,
                 TEAL,
             );

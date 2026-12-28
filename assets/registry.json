@@ -1,0 +1,138 @@
+{
+  "sounds": {
+    "impact": {"file":"sounds/impact.wav","gain":0.72,"pitch":1,"cooldown":7},
+    "fracture": {"file":"sounds/snap.wav","gain":1,"pitch":0.73,"cooldown":7},
+    "axle": {"file":"sounds/latch.wav","gain":0.95,"pitch":1,"cooldown":8},
+    "ignition": {"file":"sounds/ignite.wav","gain":0.78,"pitch":1.1,"cooldown":25},
+    "blast": {"file":"sounds/blast.wav","gain":1,"pitch":1.07,"cooldown":4},
+    "kick": {"file":"sounds/kick.wav","gain":0.86,"pitch":1.09,"cooldown":8},
+    "hurt": {"file":"sounds/thump.wav","gain":0.92,"pitch":0.82,"cooldown":12},
+    "splash": {"file":"sounds/splash.wav","gain":0.62,"pitch":1.13,"cooldown":14},
+    "defeat": {"file":"sounds/snap.wav","gain":1,"pitch":0.58,"cooldown":5},
+    "fire": {"file":"sounds/crackle.wav","gain":0.5,"pitch":1,"cooldown":69},
+    "tick": {"file":"sounds/shriek.wav","gain":0.58,"pitch":1.55,"cooldown":9},
+    "ox": {"file":"sounds/impact.wav","gain":0.8,"pitch":0.55,"cooldown":10},
+    "wing": {"file":"sounds/shriek.wav","gain":0.66,"pitch":1.16,"cooldown":9},
+    "eye": {"file":"sounds/ignite.wav","gain":0.53,"pitch":1.95,"cooldown":9},
+    "spitter": {"file":"sounds/splash.wav","gain":0.65,"pitch":1.55,"cooldown":9},
+    "wisp": {"file":"sounds/ice.wav","gain":1,"pitch":1.13,"cooldown":9},
+    "puff": {"file":"sounds/kick.wav","gain":0.62,"pitch":1.46,"cooldown":9},
+    "drake": {"file":"sounds/shriek.wav","gain":1,"pitch":0.62,"cooldown":9}
+  },
+  "creatures": {
+    "Tick": {
+      "attack": "tick",
+      "colors": ["b04151","ff7961","63203a","ffed92"],
+      "sprite": [
+        ".####.",
+        "#bbhh#",
+        "#sbbEe",
+        "#ss#h#"
+      ]
+    },
+    "Ox": {
+      "attack": "ox",
+      "colors": ["855752","cc8968","453043","ff492b"],
+      "sprite": [
+        "...#####.........",
+        "..#hhhhh##..#..#.",
+        ".#bhhbbbb###h##h#",
+        "#hbbsbbbhbbbhbbh#",
+        "#bbssbbbbbbsbssb#",
+        "#bsssbbsbbb#EE#b#",
+        "#sssssbssbbsssb##",
+        ".#sssss##ssbbbhh#",
+        "..##ss#..#ss###.#",
+        "....##....##....."
+      ]
+    },
+    "Wing": {
+      "attack": "wing",
+      "colors": ["974fb5","f995d8","522766","98ffdf"],
+      "sprite": [
+        "..###...",
+        "..#hb##.",
+        ".#bhbbh#",
+        "#ssb#EE#",
+        ".#ssbb#.",
+        "..###h.."
+      ]
+    },
+    "Eye": {
+      "attack": "eye",
+      "colors": ["cd432c","ff992b","76253e","fff097"],
+      "sprite": [
+        "..#...#...",
+        "..b###b...",
+        ".#bhhhh#..",
+        "#bhs##sh#.",
+        "#bs#EEE#b#",
+        "#bs#E#E#b#",
+        "#bs#EEE#b#",
+        ".#bs##sb#.",
+        "..#bbbb#..",
+        "...####..."
+      ]
+    },
+    "Spitter": {
+      "attack": "spitter",
+      "colors": ["489749","b1d72f","1e5550","f6fa8c"],
+      "sprite": [
+        "..######...",
+        ".#hbhhbh#..",
+        "#hbbbbbbh#.",
+        "#bsshhssb##",
+        ".#s#EE#sbEh",
+        "..#ssssbb##",
+        "..#sbsbs#..",
+        ".##s###s##."
+      ]
+    },
+    "Wisp": {
+      "attack": "wisp",
+      "colors": ["2abce4","bcfaff","20619d","ffffff"],
+      "sprite": [
+        "...hh...",
+        "..#hh#..",
+        ".#hbbh#.",
+        "#bbEEbb#",
+        "#sbEEbs#",
+        ".#sbbs#.",
+        "..#ss#..",
+        "...h#..."
+      ]
+    },
+    "Puff": {
+      "attack": "puff",
+      "colors": ["ce4f98","ffb6cf","652b62","fffa8b"],
+      "sprite": [
+        "...####...",
+        "..#hbbh#..",
+        ".#bbhhbb#.",
+        "#hbbbbbbh#",
+        "#bbsbsbsb#",
+        ".##ssss##.",
+        "..#hEEh#..",
+        "..#bbbs#..",
+        "..#s##s#..",
+        "..##..##.."
+      ]
+    },
+    "Drake": {
+      "attack": "drake",
+      "colors": ["e45126","ffb52b","6a2234","fffb83"],
+      "sprite": [
+        "......h...h.....",
+        "....h#b#.#b#..h.",
+        "...#bbbh#bbb##b#",
+        "..#hbbbbbbhbEEb#",
+        "##bbbbssbbbsbbb#",
+        "bsbbssbbssb####.",
+        "#sssbbsbbsshbb#.",
+        "..##ss##ss####..",
+        "...#b#..#b#.....",
+        "...###..###....."
+      ]
+    }
+  }
+}

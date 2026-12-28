@@ -41,6 +41,7 @@ impl Log {
                     )
                 }
                 Event::AxleReleased { id } => (format!("Released axle #{}", id.get()), TEAL),
+                Event::Blast { radius, .. } => (format!("Blast · radius {radius:.0}"), AMBER),
                 Event::Fractured { id, fragments, .. } => (
                     format!("#{} broke  ·  {} parts", id.get(), fragments.len()),
                     AMBER,
