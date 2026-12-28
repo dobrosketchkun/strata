@@ -625,6 +625,47 @@ impl Canvas {
             }
         }
     }
+    fn creature(&mut self, m: &monsters::Monster, (x, y): Cell) {
+        let art = &crate::assets::get().creatures[&m.kind];
+        let [base, bright, shadow, eye] = art.colors;
+        let frame = art.frame(m.animation.0, m.animation.1);
+        let [dx, dy] = frame.map_or([0, 0], |f| f.offset);
+        let pulse = m.windup > 0 && m.windup % 8 < 4;
+        let mut paint = |sprite: &[String], left: i32, top: i32| {
+            for (j, row) in sprite.iter().enumerate() {
+                for (i, pixel) in row.bytes().enumerate() {
+                    let c = match pixel {
+                        b'#' => 0x140f21,
+                        b'b' => base,
+                        b'h' => bright,
+                        b's' => shadow,
+                        b'E' | b'e' if pulse => 0xffffff,
+                        b'E' | b'e' => eye,
+                        _ => continue,
+                    };
+                    self.put(
+                        (
+                            x + m.facing as i32 * (dx + left + i as i32),
+                            y + dy + top + j as i32,
+                        ),
+                        if m.flash > 3 { 0xfffbe7 } else { c },
+                        35 + m.kind as u8,
+                    );
+                }
+            }
+        };
+        if let Some(layer) = frame.and_then(|f| f.layer.as_ref()) {
+            let layer = &art.layers[layer];
+            paint(&layer.sprite, layer.at[0], layer.at[1]);
+        }
+        let sprite = frame.and_then(|f| f.sprite.as_ref()).unwrap_or(&art.sprite);
+        paint(
+            sprite,
+            -(sprite[0].len() as i32 / 2),
+            -(m.kind.half().y as i32),
+        );
+    }
+
     fn wildlife(&mut self, g: &Mine) {
         use crate::monsters::Species::*;
         let offset = g.viewport() - g.origin;
@@ -635,126 +676,8 @@ impl Canvas {
             }
             let (x, y) = cell(pos);
             let id = 35 + m.kind as u8;
-            let art = &crate::assets::get().creatures[&m.kind];
-            let [base, bright, shadow, eye] = art.colors;
-            let pulse = m.windup > 0 && m.windup % 8 < 4;
-            let bob = (m.phase * 1.4).sin().round() as i32;
-            let step = (m.phase * 3.).sin().round() as i32;
-            let flap = ((m.phase * 3.5).sin() * 3.).round() as i32;
-            let ink = 0x140f21;
-            let d = m.facing as i32;
-            let mut dot = |a: i32, b: i32, col| {
-                self.put(
-                    (x + d * a, y + b),
-                    if m.flash > 3 {
-                        0xfffbe7
-                    } else if pulse && col == eye {
-                        0xffffff
-                    } else {
-                        col
-                    },
-                    id,
-                )
-            };
-            let sprite = &art.sprite;
-            let crouch = if m.windup > 0 && matches!(m.kind, Tick | Ox | Puff | Drake) {
-                1
-            } else {
-                0
-            };
-            match m.kind {
-                Wisp => {
-                    for i in 0..4 {
-                        let p =
-                            V::from_angle(m.phase + i as f32 * std::f32::consts::FRAC_PI_2) * 6.;
-                        dot(p.x.round() as i32, p.y.round() as i32, bright);
-                    }
-                }
-                Puff => {
-                    for i in [-3, 0, 3] {
-                        dot(i, -6 + bob, eye)
-                    }
-                }
-                Drake => {
-                    for i in 0..5 {
-                        dot(-8 - i, bob - i / 2, if i == 4 { bright } else { base })
-                    }
-                    dot(-4 + step, 4, bright);
-                    dot(1 - step, 4, bright);
-                }
-                Wing => {
-                    for side in [-1, 1] {
-                        for i in 2..=8 {
-                            let z = if m.dash > 0 { 2 } else { (flap * i) / 6 - 2 };
-                            dot(side * i, z - 1, bright);
-                            dot(side * i, z, base);
-                            if i % 3 != 0 {
-                                dot(side * i, z + 1, shadow)
-                            }
-                        }
-                    }
-                }
-                Eye => {
-                    for i in [-3, 0, 3] {
-                        for j in 0..4 {
-                            dot(
-                                i + ((m.phase * 2. + j as f32 * 0.9).sin() * 1.5) as i32,
-                                4 + j,
-                                if j == 3 { bright } else { shadow },
-                            )
-                        }
-                    }
-                }
-                Ox => {
-                    for i in [-6, -3, 2, 5] {
-                        let k = if m.vel.x.abs() > 3. {
-                            if i % 2 == 0 {
-                                step
-                            } else {
-                                -step
-                            }
-                        } else {
-                            0
-                        };
-                        for j in 2..5 {
-                            dot(i + k, j, base);
-                            dot(i + k - 1, j, shadow)
-                        }
-                        dot(i + k, 5, ink);
-                        dot(i + k + 1, 5, ink)
-                    }
-                }
-                Tick => {
-                    for i in [-1, 1] {
-                        dot(i * 3, 0, shadow);
-                        dot(i * 4, 1 - step.max(0), bright);
-                        dot(i * 2, 1, ink)
-                    }
-                }
-                Spitter => {
-                    for i in [-3, 0, 3] {
-                        dot(i, -4 + bob, bright);
-                        dot(i + 1, -5 + bob, eye)
-                    }
-                }
-            }
-            for (j, row) in sprite.iter().enumerate() {
-                for (i, b) in row.bytes().enumerate() {
-                    let color = match b {
-                        b'#' => ink,
-                        b'b' => base,
-                        b'h' => bright,
-                        b's' => shadow,
-                        b'E' | b'e' => eye,
-                        _ => continue,
-                    };
-                    dot(
-                        i as i32 - row.len() as i32 / 2,
-                        j as i32 - m.kind.half().y as i32 + crouch,
-                        color,
-                    );
-                }
-            }
+            self.creature(m, (x, y));
+            let eye = crate::assets::get().creatures[&m.kind].colors[3];
             if m.windup > 0 {
                 let a = pos + m.aim * (m.kind.half().x + 1.);
                 if matches!(m.kind, Eye | Spitter | Wisp | Drake) {
@@ -1029,4 +952,30 @@ pub fn mine_frame(g: &Mine, canvas: &mut Canvas, bg: &Canvas, aim: V) {
             *pixel = blend(*pixel, 0xe5283c, g.hurt_flash as f32 * 0.018)
         }
     }
+}
+
+/// Rows follow Species::ALL. Compare idle, two strides, windup, attack and recoil.
+pub fn animation_sheet() -> Canvas {
+    use monsters::{Monster, Motion::*, Species};
+    let mut sheet = Canvas::new((6 * 32, 8 * 24));
+    sheet.rgb.fill(0x101926);
+    for (j, kind) in Species::ALL.into_iter().enumerate() {
+        let mut mob = Monster::new(kind, V::ZERO);
+        for (i, (state, t)) in [
+            (Idle, 0),
+            (Moving, 4),
+            (Moving, 12),
+            (Windup, 3),
+            (Attack, 0),
+            (Hurt, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            mob.animation = (state, t);
+            mob.windup = if state == Windup { 6 } else { 0 };
+            sheet.creature(&mob, (i as i32 * 32 + 16, j as i32 * 24 + 12));
+        }
+    }
+    sheet
 }

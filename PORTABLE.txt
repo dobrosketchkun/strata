@@ -1,0 +1,35 @@
+STRATA    /    Windows x64
+
+Extract the whole Strata folder somewhere writable, such as Documents.
+Open either executable directly. Both previews run silently.
+
+MATTER LAB
+Pick an experiment on the right. Scroll for more. Select a material along
+the bottom and paint with the left mouse button. Right-drag to chisel.
+Try the Impact sluice or the Waterwheel. Click Editor to build a design.
+
+EXPEDITION
+Walk with A and D. Rise with W and descend with S. Hold the right mouse
+button to fly. Left-click to blast. Use Kick near a crate or hanging weight.
+The Field kit has materials, destinations and designs from the Lab.
+Closing saves the current expedition. Click Play to resume a saved run.
+
+SETTINGS
+The sliders button near the frame rate opens settings and pauses the world.
+Apply keeps changes. The Lab remembers brush size and experiment. Expedition
+remembers zoom for new runs. A saved run keeps its own camera zoom.
+
+PORTABLE FILES
+Settings, saves and Workshop designs live beside the executables in
+settings, saves and workshop. Keep these folders when upgrading. To bring
+over an existing Strata world, copy these folders while both apps are closed.
+
+CREATURE ART
+Edit asset-pack/registry.json and restart Expedition. Each creature has a
+four-color palette, a body sprite, layers, and animations for idle, moving,
+windup, attack and hurt. Frame durations are ticks at 60 ticks per second.
+A frame may use a named layer behind the body, an [x,y] offset and a
+replacement sprite. Positive X faces forward. Positive Y points down.
+Sprite pixels use . for empty, # for outline, b for base color, h for
+highlight, s for shadow and E for eye. Keep all rows equally wide.
+Move the asset-pack folder aside to restore the built-in artwork.

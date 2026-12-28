@@ -10,14 +10,9 @@ mod editor;
 mod log;
 mod performance;
 mod progress;
+mod settings;
 mod ui;
 use ui::*;
-pub fn sound_check() {
-    let path = std::path::Path::new("target/previews/sounds.wav");
-    std::fs::create_dir_all(path.parent().unwrap()).expect("create preview folder");
-    audio::preview(path).expect("write sound preview");
-    println!("Saved {}", path.display());
-}
 pub fn arg(key: &str) -> bool {
     std::env::args().any(|s| s == key)
 }
@@ -34,6 +29,12 @@ pub fn number(key: &str, default: i64) -> i64 {
     default
 }
 pub fn init() {
+    #[cfg(feature = "portable")]
+    {
+        let exe = std::env::current_exe().expect("locate portable application");
+        std::env::set_current_dir(exe.parent().expect("application directory"))
+            .expect("open portable directory");
+    }
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
         .min(8);
@@ -52,13 +53,14 @@ pub fn config(title: &str, w: i32, h: i32) -> Conf {
     }
 }
 pub async fn sandbox() {
-    let mut audio = audio::Audio::new(arg("--mute"));
-    let mut n = number("--scene", 1).clamp(1, EXPERIMENTS.len() as i64) as usize;
+    let mut settings = settings::Settings::new(true);
+    let mut n = number("--scene", settings.live.experiment as i64)
+        .clamp(1, EXPERIMENTS.len() as i64) as usize;
     let mut w = scene(n);
     let mut canvas = Canvas::new(w.size);
     let texture = canvas.texture();
     let mut clock = Clock::default();
-    let mut paused = arg("--paused");
+    let mut paused = arg("--paused") || settings.live.start_paused;
     let mut editor = editor::Editor::default();
     let mut log = log::Log::default();
     log.open = arg("--events");
@@ -66,7 +68,7 @@ pub async fn sandbox() {
         editor.toggle();
         paused = true
     }
-    let mut radius = 9f32;
+    let mut radius = settings.live.brush as f32;
     let mut page = tool_page(EXPERIMENTS[n - 1].1);
     let mut selected = EXPERIMENTS[n - 1].1;
     let max_scroll = EXPERIMENTS.len() - 5;
@@ -79,13 +81,34 @@ pub async fn sandbox() {
     let mut frames = 0;
     let mut blast_wait = 0.;
     let mut monitor = performance::Monitor::new(area);
+    let mut wait_release = false;
+    monitor.lighting = settings.live.lighting;
     loop {
         let frame_start = std::time::Instant::now();
         let dt = get_frame_time();
         let m = ui(v(1264., 774.));
+        if settings.open() {
+            wait_release = true;
+            canvas.lighting = monitor.lighting;
+            canvas.render(&w, (0, 0), (0, 0), None);
+            canvas.draw(&texture, v(0., 31.), v(1264., 711.));
+            if settings.dialog(v(1264., 774.), m) {
+                radius = settings.live.brush as f32;
+                monitor.lighting = settings.live.lighting;
+            }
+            monitor.clear();
+            frames += 1;
+            if frames == 32 && arg("--capture") {
+                capture_ui("main");
+                break;
+            }
+            next_frame().await;
+            continue;
+        }
         let pointer = (m - v(area.x, area.y)) / 3.;
         let click = is_mouse_button_pressed(MouseButton::Left);
         let left = is_mouse_button_down(MouseButton::Left);
+        wait_release &= left && !click;
         let right = is_mouse_button_down(MouseButton::Right);
         let wheel = mouse_wheel().1.signum() * if mouse_wheel().1 == 0. { 0. } else { 1. };
 
@@ -132,7 +155,7 @@ pub async fn sandbox() {
         }
         monitor.toggle(Rect::new(764., 18., 92., 34.), m);
         monitor.slide(m);
-        let over_world = area.contains(m) && !monitor.covers(m);
+        let over_world = !wait_release && area.contains(m) && !monitor.covers(m);
         let (state, ink) = if paused {
             ("PAUSED", AMBER)
         } else {
@@ -140,7 +163,7 @@ pub async fn sandbox() {
         };
         panel(Rect::new(864., 18., 74., 34.), PANEL);
         fit(state, Rect::new(864., 18., 74., 34.), 14, ink);
-        speaker(&audio, Rect::new(944., 18., 36., 34.), m);
+        settings.gear(Rect::new(944., 18., 36., 34.), m);
         frame(Rect::new(18., 74., 964., 544.));
         if w.tick == 0 {
             log.clear()
@@ -210,6 +233,7 @@ pub async fn sandbox() {
                     monitor.clear();
                     editor.reset();
                     n = k + 1;
+                    settings.live.experiment = n;
                     w = scene(n);
                     selected = EXPERIMENTS[k].1;
                     page = tool_page(selected);
@@ -237,7 +261,7 @@ pub async fn sandbox() {
             }
         }
         if over_world && editor.painting() {
-            radius = (radius + wheel).clamp(1., 26.)
+            radius = (radius + settings.live.wheel(wheel)).clamp(1., 26.)
         }
         if !editor.open {
             slider(1124., 676., 102., &mut radius, (1., 26.), m);
@@ -321,7 +345,7 @@ pub async fn sandbox() {
             }
         }
 
-        if editor.open && !monitor.covers(m) {
+        if editor.open && !wait_release && !monitor.covers(m) {
             editor.input(&mut w, pointer)
         }
         frame(Rect::new(20., 720., 960., 38.));
@@ -391,7 +415,6 @@ pub async fn sandbox() {
         }
         for _ in 0..clock.due(dt as f64, paused, step) {
             gameplay::advance(&mut w, None);
-            audio.tick(&w, None);
             log.record(&w);
         }
         if let Some(p) = &mut probe {
@@ -447,13 +470,17 @@ pub async fn sandbox() {
             }
         }
         monitor.draw(&w, None, m, !paused);
+        settings.live.lighting = monitor.lighting;
+        if !left {
+            settings.live.brush = radius as u8;
+        }
+        settings.sync();
         frames += 1;
         if is_key_pressed(KeyCode::Escape) {
             break;
         }
         if frames == 32 && arg("--capture") {
-            std::fs::create_dir_all("target/previews").unwrap();
-            get_screen_data().export_png("target/previews/main-ui.png");
+            capture_ui("main");
             break;
         }
         next_frame().await;
@@ -533,17 +560,34 @@ fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::
     false
 }
 
+fn capture_ui(name: &str) {
+    std::fs::create_dir_all("target/previews").unwrap();
+    get_screen_data().export_png(&format!("target/previews/{name}-ui.png"));
+}
+fn resize_view(g: &mut Mine, canvas: &mut Canvas, texture: &mut Texture2D, zoom: Zoom) {
+    if g.zoom != zoom {
+        g.zoom = zoom;
+        let lighting = canvas.lighting;
+        *canvas = Canvas::new(zoom.size());
+        canvas.lighting = lighting;
+        *texture = canvas.texture();
+    }
+}
 pub async fn expedition(seed: u32) {
-    let mut audio = audio::Audio::new(arg("--mute"));
+    let mut settings = settings::Settings::new(false);
     let mut frames = 0;
     prevent_quit();
     let (mut progress, mut g, resumed) = progress::Progress::start(seed);
+    if !resumed {
+        g.zoom = settings.live.zoom;
+    }
+    settings.show_zoom(g.zoom);
     let mut canvas = Canvas::new(g.zoom.size());
     let mut texture = canvas.texture();
     let display = xy(DISPLAY);
     let bg = Canvas::background(seed);
     let mut clock = Clock::default();
-    let mut paused = resumed || arg("--paused");
+    let mut paused = resumed || arg("--paused") || settings.live.start_paused;
     let mut queued = None;
     let mut kick_mode = false;
     let mut kick = None;
@@ -553,16 +597,20 @@ pub async fn expedition(seed: u32) {
     let mut paint_at = 0;
     let mut timber_stroke = false;
     let mut field = editor::Field::default();
+    let mut prior_zoom = g.zoom;
     if arg("--prefabs") {
         field.start(&mut g, &mut canvas, &mut texture);
     }
     let mut target = g.pos + v(40., 0.);
     let mut monitor = performance::Monitor::new(Rect::new(0., 0., display.x, display.y));
+    monitor.lighting = settings.live.lighting;
     loop {
         let frame_start = std::time::Instant::now();
         let m = ui(v(1152., 716.));
         let escape = is_key_pressed(KeyCode::Escape);
-        if is_quit_requested() || (escape && !field.open && !kit && !progress.modal()) {
+        if is_quit_requested()
+            || (escape && !settings.open() && !field.open && !kit && !progress.modal())
+        {
             if timber_stroke {
                 g.world.release();
                 g.world.rebuild();
@@ -586,6 +634,7 @@ pub async fn expedition(seed: u32) {
                 progress::Action::Restart => {
                     monitor.clear();
                     g = Mine::new(seed);
+                    g.zoom = settings.live.zoom;
                     progress.restarted();
                     canvas = Canvas::new(g.zoom.size());
                     texture = canvas.texture();
@@ -602,14 +651,35 @@ pub async fn expedition(seed: u32) {
             next_frame().await;
             continue;
         }
+        if settings.open() {
+            attacking = false;
+            queued = None;
+            kick = None;
+            mine_frame(&g, &mut canvas, &bg, target);
+            canvas.draw(&texture, V::ZERO, display);
+            if settings.dialog(v(1152., 716.), m) {
+                monitor.lighting = settings.live.lighting;
+                resize_view(&mut g, &mut canvas, &mut texture, settings.live.zoom);
+            }
+            monitor.clear();
+            frames += 1;
+            if frames == 32 && arg("--capture") {
+                capture_ui("expedition");
+                break;
+            }
+            next_frame().await;
+            continue;
+        }
         if field.open {
             mine_frame(&g, &mut canvas, &bg, target);
             canvas.draw(&texture, V::ZERO, display);
             field.ui(&mut g, m);
+            if !field.open {
+                resize_view(&mut g, &mut canvas, &mut texture, prior_zoom);
+            }
             frames += 1;
             if frames == 32 && arg("--capture") {
-                std::fs::create_dir_all("target/previews").unwrap();
-                get_screen_data().export_png("target/previews/expedition-ui.png");
+                capture_ui("expedition");
                 break;
             }
             next_frame().await;
@@ -620,7 +690,8 @@ pub async fn expedition(seed: u32) {
         panel(Rect::new(0., 648., 1152., 68.), PANEL);
         panel(Rect::new(0., 648., 1152., 2.), LINE);
         monitor.toggle(Rect::new(441., 654., 84., 29.), m);
-        speaker(&audio, Rect::new(531., 654., 36., 29.), m);
+        settings.gear(Rect::new(531., 654., 36., 29.), m);
+        settings.show_zoom(g.zoom);
         if !kit {
             monitor.slide(m);
         }
@@ -631,7 +702,11 @@ pub async fn expedition(seed: u32) {
             queued = None;
             kick = None;
         }
-        let mut wheel = if inside { mouse_wheel().1 } else { 0. };
+        let mut wheel = if inside {
+            settings.live.wheel(mouse_wheel().1)
+        } else {
+            0.
+        };
         if button(Rect::new(595., 683., 34., 29.), "-", false, m) {
             wheel = -1.;
         }
@@ -640,10 +715,8 @@ pub async fn expedition(seed: u32) {
         }
         let zoom = g.zoom.step(wheel);
         if zoom != g.zoom {
-            g.zoom = zoom;
-            canvas = Canvas::new(zoom.size());
-            canvas.lighting = monitor.lighting;
-            texture = canvas.texture();
+            settings.live.zoom = zoom;
+            resize_view(&mut g, &mut canvas, &mut texture, zoom);
         }
         fit(
             match zoom {
@@ -761,7 +834,6 @@ pub async fn expedition(seed: u32) {
                 }),
                 aim,
             });
-            audio.tick(&g.world, Some(&g));
             if let Some(p) = &mut probe {
                 p.streamed(before, &g);
             }
@@ -780,6 +852,8 @@ pub async fn expedition(seed: u32) {
         if !kit {
             monitor.draw(&g.world, Some(g.active_chunks()), m, running);
         }
+        settings.live.lighting = monitor.lighting;
+        settings.sync();
         if g.health == 0 {
             panel(Rect::new(377., 250., 398., 150.), PANEL);
             fit("Miner down", Rect::new(377., 267., 398., 42.), 32, LIGHT);
@@ -808,6 +882,7 @@ pub async fn expedition(seed: u32) {
             )
         {
             kit = false;
+            prior_zoom = g.zoom;
             field.start(&mut g, &mut canvas, &mut texture);
             attacking = false;
             kick = None;
@@ -883,8 +958,7 @@ pub async fn expedition(seed: u32) {
         }
         frames += 1;
         if frames == 32 && arg("--capture") {
-            std::fs::create_dir_all("target/previews").unwrap();
-            get_screen_data().export_png("target/previews/expedition-ui.png");
+            capture_ui("expedition");
             break;
         }
         next_frame().await;
@@ -897,6 +971,7 @@ pub fn snapshot(mine: bool, seed: u32) {
     let dir = std::path::Path::new("target/previews");
     std::fs::create_dir_all(dir).unwrap();
     if mine {
+        view::animation_sheet().export("target/previews/creatures.png");
         let mut g = Mine::new(seed);
         let bg = Canvas::background(seed);
         let mut c = Canvas::new(VIEW);

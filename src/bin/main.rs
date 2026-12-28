@@ -1,9 +1,7 @@
+#![cfg_attr(all(windows, feature = "portable"), windows_subsystem = "windows")]
 use strata::{app, checks};
 fn main() {
     app::init();
-    if app::arg("--sound-check") {
-        return app::sound_check();
-    }
     let fps = app::number("--stress", 0);
     if fps > 0 {
         app::stress(fps);

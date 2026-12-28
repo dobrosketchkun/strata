@@ -74,13 +74,13 @@ Diffuse light uses a world-aligned grid of 4 × 4 pixels. Each cell keeps the st
 
 The miner's headlamp traces a separate fan of rays up to 96 pixels against the full-resolution material IDs. A one-pixel shutter can block the beam. The light map and beam buffers are reused between frames. Saves contain no lighting cache. A short-lived shot tracer is cosmetic and clears on reload.
 
-## Asset registry and sound
+## Presentation and app boundaries
 
-The [desktop registry](src/assets.rs) validates creature sprites, palettes, attack mappings and sound definitions once per process. It shares decoded samples by filename. The default pack is embedded in both executables. See the [pack guide](README.md#make-an-asset-pack) for overrides. The stock effects use original Sound recordings trimmed, filtered, faded and converted to mono PCM. Eleven samples supply eighteen cues through different speeds and gains.
+The [visual registry](src/assets.rs) validates sprite rows, palettes, offsets, frame durations and layer references. Each [monster](src/monsters.rs) holds a motion state and an age in simulation ticks. The timer restarts on transitions. Damage takes priority over windup, attack, movement and idle. A dash or the first nine ticks of attack recovery select the attack pose. Checkpoints preserve the animation clock. Older checkpoints default to idle. Rendering uses no simulation randomness. See the [pack guide](README.md#make-an-asset-pack).
 
-The [sound system](src/audio.rs) reads each completed simulation tick, including catch-up ticks. A blast is reported once by the engine at the cut. Creature attacks, deaths and projectile splashes come from Expedition. The stock apps leave splash, ignition and fire cues silent. Packs that enable `material_sounds` also opt into scanning for groups of falling water and burning particles every twelve ticks. The setting affects desktop playback and sound previews only. Engine hosts can use the same particle data and events independently.
+[Preferences](src/app/settings.rs) use separate JSON files and a temporary file for replacement. The modal panel suspends simulation while the draft is open. The packaged executables use the directory containing the executable for all relative paths. [Packaging](package.ps1) creates a portable Windows x64 ZIP with a static C runtime and no audio backend.
 
-Only the loudest instance of each cue per tick reaches its cooldown check. A bounded channel carries playback requests to the CPAL output callback. It resamples and pans up to twenty voices, replacing a quieter voice when full. Audio uses no simulation randomness. In-flight sounds and creature event batches are transient. Headless benchmarks skip playback and audio event collection. The interactive monitor includes collection in game time, but excludes the separate audio callback.
+The [mixer](src/audio.rs) and [sound registry](src/audio/assets.rs) are available to desktop hosts through the optional `audio` feature. The previews never instantiate the mixer. Engine events and Expedition encounters remain available to host code. Audio hosts can process one batch per completed tick, including catch-up ticks. A bounded channel feeds a CPAL output callback with up to twenty voices. The default sound set uses eleven original recordings trimmed, filtered, faded and converted to mono PCM for eighteen cues. The material sounds setting belongs to the optional audio host.
 
 ## Performance measurements
 
@@ -151,7 +151,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 2 | **A gameplay API.** First version available for rigid objects and material ignition. | Make a gate open on impact using game code. No change to the particle solver or Rapier wrapper is needed. |
 | 3 | **Durable saves.** Expedition saves per seed, verifies each checkpoint and keeps a backup. | Break a chain, leave a spinning wheel behind, quit and resume. Check the chain, angle, motion and player state after returning. |
 | 4 | **Performance tools.** Both applications have a live monitor. Expedition has uncapped and paced CPU benchmarks. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
-| 5 | **Presentation and distribution.** Both apps have lighting, visual effects, sound and an asset registry. Add editable animation, input preferences and a packaged build. | Launch on a clean computer without Cargo. Swap a creature's art and sounds without editing the physics. |
+| 5 | **Presentation and distribution.** Animated asset packs, persistent preferences and portable Windows builds are available. Sound is opt-in for developers. | Extract the ZIP on a clean computer, launch both apps and edit a creature's poses without rebuilding. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

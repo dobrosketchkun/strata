@@ -1,9 +1,7 @@
+#![cfg_attr(all(windows, feature = "portable"), windows_subsystem = "windows")]
 use strata::{app, checks};
 fn main() {
     app::init();
-    if app::arg("--sound-check") {
-        return app::sound_check();
-    }
     let seed = app::number("--seed", 37) as u32;
     if app::arg("--bench") {
         checks::benchmark(seed);

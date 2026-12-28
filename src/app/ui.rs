@@ -82,38 +82,6 @@ pub(super) fn stamp(x: f32, y: f32, rows: [u8; 7], ink: u32) {
         }
     }
 }
-pub(super) fn speaker(audio: &audio::Audio, r: Rect, mouse: V) {
-    let Some(level) = audio.volume() else {
-        panel(r, PANEL);
-        fit("N/A", r, 13, DIM);
-        return;
-    };
-    if face(r, level > 0, mouse) {
-        audio.cycle();
-    }
-    let x = r.x + 6.;
-    let y = (r.y + r.h * 0.5).round();
-    let color = if level > 0 { TEAL } else { DIM };
-    stamp(x, y - 7., [2, 6, 62, 62, 62, 6, 2], color);
-    if level == 0 {
-        for i in -2..=2 {
-            for d in [-1., 1.] {
-                panel(
-                    Rect::new(x + 19. + d * i as f32, y + i as f32, 2., 2.),
-                    AMBER,
-                );
-            }
-        }
-    } else {
-        for i in 0..3 {
-            let h = 3. + 2. * i as f32;
-            panel(
-                Rect::new(x + 15. + 4. * i as f32, y - h, 2., 2. * h),
-                if i < level { TEAL } else { LINE },
-            );
-        }
-    }
-}
 pub(super) fn logo(x: f32, y: f32) {
     for (i, c) in [TEAL, 0x41999c, AMBER].into_iter().enumerate() {
         for j in -4i32..=4 {

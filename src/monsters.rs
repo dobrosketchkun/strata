@@ -41,6 +41,19 @@ pub const TISSUE_COLORS: [(u32, u32); 8] = [
     (0xff551d, 0xffb256),
 ];
 impl Species {
+    pub const ALL: [Self; 8] = [Tick, Ox, Wing, Eye, Spitter, Wisp, Puff, Drake];
+    fn recovery(self) -> u16 {
+        match self {
+            Tick => 54,
+            Ox => 102,
+            Wing => 78,
+            Eye => 96,
+            Spitter => 126,
+            Wisp => 118,
+            Puff => 68,
+            Drake => 140,
+        }
+    }
     pub fn half(self) -> V {
         match self {
             Tick => v(3., 2.),
@@ -64,8 +77,23 @@ impl Species {
     }
 }
 
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    Idle,
+    Moving,
+    Windup,
+    Attack,
+    Hurt,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Monster {
+    #[serde(default)]
+    pub(crate) animation: (Motion, u32),
     pub kind: Species,
     pub pos: V,
     pub vel: V,
@@ -95,7 +123,7 @@ pub struct Shot {
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Wildlife {
     #[serde(skip)]
-    pub(crate) events: Vec<Encounter>,
+    pub events: Vec<Encounter>,
     pub mobs: Vec<Monster>,
     pub shots: Vec<Shot>,
     #[serde(with = "crate::mine::save::cell_map")]
@@ -103,7 +131,7 @@ pub struct Wildlife {
     pub kills: u32,
 }
 #[derive(Clone, Copy)]
-pub(crate) enum Encounter {
+pub enum Encounter {
     Attack(Species, V),
     Death(V),
     Splash(V),
@@ -125,6 +153,7 @@ fn visible(w: &World, p: V, q: V) -> bool {
 impl Monster {
     pub fn new(kind: Species, pos: V) -> Self {
         Self {
+            animation: (Motion::Idle, (pos.x + pos.y) as u32 % 60),
             kind,
             pos,
             home: pos,
@@ -233,17 +262,26 @@ impl Monster {
             w.add(self.pos + v(i as f32, -h.y), residue)
         }
     }
-    fn attack(&mut self, shots: &mut Vec<Shot>) {
-        self.cooldown = match self.kind {
-            Tick => 54,
-            Ox => 102,
-            Wing => 78,
-            Eye => 96,
-            Spitter => 126,
-            Wisp => 118,
-            Puff => 68,
-            Drake => 140,
+    fn animate(&mut self) {
+        let next = if self.flash > 0 {
+            Motion::Hurt
+        } else if self.windup > 0 {
+            Motion::Windup
+        } else if self.dash > 0 || self.cooldown > self.kind.recovery() - 9 {
+            Motion::Attack
+        } else if self.vel.length_squared() > 9. {
+            Motion::Moving
+        } else {
+            Motion::Idle
         };
+        if self.animation.0 == next {
+            self.animation.1 = self.animation.1.wrapping_add(1);
+        } else {
+            self.animation = (next, 0);
+        }
+    }
+    fn attack(&mut self, shots: &mut Vec<Shot>) {
+        self.cooldown = self.kind.recovery();
         match self.kind {
             Wisp | Drake => {
                 let cold = self.kind == Wisp;
@@ -696,6 +734,7 @@ impl Wildlife {
                 if let Some(strike) = m.update(w, player, &mut self.shots, &mut self.events) {
                     hit = Some(strike)
                 }
+                m.animate();
             }
         }
         self.shots.retain_mut(|s| {
@@ -777,6 +816,45 @@ mod tests {
             .mobs
             .push(Monster::new(kind, floor + v(dx, -height)));
         g
+    }
+    #[test]
+    fn animation_tracks_combat_and_loads_pre_animation_saves() {
+        let mut m = Monster::new(Eye, V::ZERO);
+        for state in [
+            Motion::Idle,
+            Motion::Moving,
+            Motion::Windup,
+            Motion::Attack,
+            Motion::Hurt,
+        ] {
+            match state {
+                Motion::Idle => {}
+                Motion::Moving => m.vel.x = 20.,
+                Motion::Windup => m.windup = 4,
+                Motion::Attack => {
+                    m.windup = 0;
+                    m.attack(&mut Vec::new());
+                }
+                Motion::Hurt => m.hurt(1, V::ZERO),
+            }
+            m.animate();
+            assert_eq!(m.animation.0, state);
+            let t = m.animation.1;
+            m.animate();
+            assert_eq!(m.animation, (state, t + 1));
+        }
+        let mut data = serde_json::to_value(&m).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Monster>(data.clone())
+                .unwrap()
+                .animation,
+            m.animation
+        );
+        data.as_object_mut().unwrap().remove("animation");
+        assert_eq!(
+            serde_json::from_value::<Monster>(data).unwrap().animation,
+            (Motion::Idle, 0)
+        );
     }
     #[test]
     fn all_attack_patterns() {

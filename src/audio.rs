@@ -1,15 +1,8 @@
 //! Desktop sound. Collect a completed tick at a time and submit only the
 //! strongest occurrence of each cue. The output thread owns its voices.
-use crate::{
-    assets::{self, Clip, Cue, Cue::*},
-    engine::Event,
-    fluid::Kind,
-    mine::Mine,
-    monsters::Encounter,
-    v,
-    world::World,
-    xy, V,
-};
+mod assets;
+use crate::{engine::Event, fluid::Kind, mine::Mine, monsters::Encounter, v, world::World, xy, V};
+use assets::{Clip, Cue, Cue::*};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     FromSample, SizedSample,

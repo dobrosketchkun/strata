@@ -4,30 +4,55 @@ Strata is a Rust engine for 2D worlds made of particles and destructible solids.
 
 ## Run the apps
 
-Use a stable Rust toolchain. Cargo downloads locked dependencies on first launch. Use release builds for interactive play. On Linux, the desktop audio backend needs ALSA development headers and pkg-config to build.
+For Windows x64, extract `dist/Strata-Windows-x64.zip` into a writable folder and open **Matter Lab.exe** or **Expedition.exe**. The portable builds run without Cargo and keep settings, saves and Workshop files beside the executables. Both apps are silent.
+
+For source builds use stable Rust. Cargo downloads locked dependencies on the first launch. Use release builds for interactive play.
 
 | Application | Windows | Cargo |
 | --- | --- | --- |
 | Matter sandbox | Double-click `run.bat` | `cargo run --locked --release --bin main` |
 | The Sump | Double-click `expedition.bat` | `cargo run --locked --release --bin expedition` |
 
-## Sound and creature art
+## Settings
 
-Click the speaker in either app to cycle through three volume levels and mute. Both start at medium volume. Use `--mute` to start quietly. If the default device is unavailable, the speaker reads **N/A** and play continues silently.
+Click the sliders icon beside the frame rate or launch with `--settings`. The world pauses while you edit. **Apply** saves, **Cancel** discards the draft and **Defaults** resets the draft. Lighting, wheel direction and startup pause are independent in each app. Reversing the wheel leaves list scrolling and the zoom buttons unchanged.
 
-Try `run.bat --scene 19` to hear the falling weight hit the plate and the latch release. Water flow, splashes, ignition and fire are silent by default in both apps. In Expedition, kick the crate, blast a support or move past the reservoir to hear creatures attack. Distance from the miner affects volume, and stereo placement follows the source. The Lab pans across the tank.
+The Lab remembers the last experiment you clicked and the brush size. A command-line `--scene` selection is temporary. Expedition remembers camera zoom for new runs. Resuming restores the checkpoint camera. Settings live in `settings/lab.json` and `settings/expedition.json`. These files are independent of your worlds. An amber sliders icon indicates a write failure.
 
-Run `run.bat --sound-check` to write a preview of the enabled sounds to `target/previews/sounds.wav`. The console lists the cue times. This works without a sound device.
+## Creature art and animation
 
 ### Make an asset pack
 
-Both programs include the stock [registry](assets/registry.json) and WAV files. To experiment without rebuilding, copy the `assets` folder to `asset-pack` alongside the launchers. Alternatively set `STRATA_ASSETS` to the path of a pack directory. Restart the app after editing the copy. A missing or invalid custom asset causes the whole pack to fall back to the built-in set and logs the reason.
+In the portable folder, edit `asset-pack/registry.json`. For the source version, copy [assets/registry.json](assets/registry.json) to that location beside the launchers. Alternatively set `STRATA_ASSETS` to a pack directory. Restart Expedition to reload. Removing the override or loading an invalid pack restores the embedded visuals.
 
-To opt into material sounds, set the top-level `"material_sounds": true` in the copied registry. Omitting the field keeps them off.
+1. Change the first entry in `creatures.Ox.colors` to `30fe99`. Look for the green ox to the right of the landing.
+2. The four colors represent base, highlight, shadow and eye. Draw with `b`, `h`, `s`, `E` or `e`. Use `.` for empty pixels and `#` for outline. Rows must have equal width within 32 × 32 pixels.
+3. Each creature has `idle`, `moving`, `windup`, `attack` and `hurt` clips. Each clip loops over 1–64 frames. A missing state uses idle, or the base sprite if idle is absent. Earlier sprite-only packs inherit the stock animated limbs.
+4. Edit `ticks` to hold a frame longer. At 60 Hz, 6 ticks last 100 ms. A frame may name a `layer` drawn behind the body, replace the body with `sprite`, or shift both with `offset`. A layer's `at` is its top left relative to the creature center. Positive X points forward and positive Y down. Keep offsets between −32 and 32. Editing poses leaves collision and attack timing intact.
 
-1. In `asset-pack/registry.json`, find `creatures.Ox`. Change its first color to `30fe99` and its `attack` to `wisp`. Launch Expedition and check the ox to the right of the starting reservoir.
-2. Sprite rows use `.` for transparency, `#` for outline, and `b`, `h`, `s` and `E` for the four palette entries in order. Keep rows equally wide and within 32 × 32 pixels. The original dimensions work best because collision shapes and animated appendages stay fixed.
-3. To replace a cue, put a WAV under `asset-pack/sounds/` and change its `file` in `sounds`. Use 16-bit PCM, mono or stereo, 8–96 kHz and up to four seconds. Stereo sources are mixed down before positional playback. Adjust `gain` (0–2), `pitch` (0.25–3, also changes speed) and `cooldown` (minimum ticks between plays at 60 Hz). Run the sound check again to audition the change.
+For example, try this two-frame idle clip for the Razorwing. Use layer names from its own `layers` table.
+
+```json
+[{"ticks": 8, "layer": "rest1"}, {"ticks": 8, "layer": "rest3", "offset": [0, -1]}]
+```
+
+Run `expedition.bat --test` to export `target/previews/creatures.png`. Each row shows one species in idle, two moving poses, windup, attack and recoil.
+
+## Build a portable ZIP
+
+From a Windows x64 Rust MSVC development environment, run this command at the project root. It sets the execution policy for just this PowerShell process.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\package.ps1
+```
+
+Append `-Offline` with cached dependencies. The script links the runtime statically, stages the two GUI executables, a visual registry, instructions and third-party notices, then writes `dist/Strata-Windows-x64.zip`. Only the staged files enter the ZIP. See [portable instructions](PORTABLE.txt) for moving existing data.
+
+## Optional developer audio
+
+The two previews never start an audio stream. Developers can enable the `audio` feature in their own host and call `strata::audio::Audio::new(false)` followed by `tick(&world, None)` once per simulation tick. Linux audio builds need the ALSA development headers and pkg-config. Run `cargo run --locked --release --features audio --example sound_check` to export `target/previews/sounds.wav` without opening a device.
+
+Copy the full source `assets` folder for an audio pack. Cues accept 16-bit PCM WAV files, mono or stereo at 8–96 kHz for up to four seconds. Adjust gain (0–2), pitch (0.25–3) and cooldown in ticks. Set `"material_sounds": true` for splashes, ignition and fire in an audio-enabled host.
 
 ## Use the engine
 
@@ -116,7 +141,7 @@ The mine is continuous. Fly up the winding shaft above the landing to reach dayl
 | Bloom Vaults | 744 | Tall mushrooms, gel, elixir and spore beds |
 | Caldera | 1124 | Basalt pillars, lava, ash and fuel gas |
 
-The camera starts on **Wide**. Use the mouse wheel over the mine or click **−** and **+** below the view to switch between Wide (384 × 216), Mid (288 × 162) and Close (192 × 108). Close is the original view. You can change zoom while paused.
+New runs default to **Wide** until you select another zoom. Use the mouse wheel over the mine or click **−** and **+** below the view to switch between Wide (384 × 216), Mid (288 × 162) and Close (192 × 108). Close is the original view. You can change zoom while paused.
 
 Walk with A/D or the arrow keys. Use W or Space to rise and S to descend. Hold the right button to fly toward the pointer. Click Hover for unlimited flight without gravity. Hold the left button to blast. The first solid along the shot takes the hit. Point at a pixel to inspect it below the view. Home returns to the landing without resetting the mine. Pause stops the simulation.
 
@@ -177,7 +202,7 @@ Chunks leaving this window freeze. Expedition keeps recently unloaded terrain an
 
 Click the **fps** button in either app to show or hide the monitor. Drag its title to move it out of the way. You can also launch with `--profile`. In Expedition, click **Play** if the saved run starts paused.
 
-Click **Dynamic lighting** at the bottom of the panel to compare the same scene with the lights on and off. The switch resets the timing history and lasts for the current session. Watch **Pixel render** to see the CPU cost. Blast rings and sparks stay visible in both modes.
+Click **Dynamic lighting** at the bottom of the panel to compare the same scene with the lights on and off. The switch resets the timing history and saves your lighting preference. Watch **Pixel render** to see the CPU cost. Blast rings and sparks stay visible in both modes.
 
 The chart keeps up to 132 running frames. **Hold** freezes the measurements while the simulation keeps going. Hover over a bar to inspect that frame's costs, particle count and number of simulation ticks. Move off the chart to see averages again. **Live** resumes recording and **Reset** clears the measurements. Pausing the simulation suspends recording.
 
