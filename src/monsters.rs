@@ -638,8 +638,17 @@ impl Wildlife {
         });
     }
     pub fn populate(&mut self, seed: u32, key: Cell, page: &Page, offset: V) {
+        self.populate_with(worldgen::active(), seed, key, page, offset);
+    }
+    pub(crate) fn populate_with(
+        &mut self,
+        map: &worldgen::Map,
+        seed: u32,
+        key: Cell,
+        page: &Page,
+        offset: V,
+    ) {
         let base = xy((key.0 * CW, key.1 * CH));
-        let map = worldgen::active();
         let mut fixed = false;
         for biome in &map.biomes {
             for &(index, offset_from_site) in &biome.encounters {

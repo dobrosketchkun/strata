@@ -28,7 +28,13 @@ WORLDS
 Double-click amber.bat and choose Amber Refinery in the Field kit.
 Blast the resin still and the gold separator. Use the arrows below
 the destinations to reach the last biome. Amber saves separately.
-Edit asset-pack/world.json and restart. See WORLDGEN.md for examples.
+
+WORLD EDITOR
+Double-click world-editor.bat. Pick a layer and drag the map to explore.
+Choose Paint templates to draw structures. Back to world lets you place
+copies. Set default chooses the layout for Expedition.exe. Save world
+writes asset-pack/world.json. Restart Expedition to play the changes.
+The previous pack is kept as world.json.bak. See WORLDGEN.md for examples.
 
 SETTINGS
 The sliders button near the frame rate opens settings and pauses the world.

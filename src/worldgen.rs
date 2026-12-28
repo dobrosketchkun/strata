@@ -2,6 +2,7 @@
 use crate::{entities, fluid::Kind, regions::Region, *};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
+pub(crate) mod editor;
 #[cfg(test)]
 mod tests;
 
@@ -420,28 +421,35 @@ pub fn load(root: &Path, choice: Option<&str>, seed: u32) -> Result<(), String> 
     };
     let map = Map::parse(text.trim_start_matches('\u{feff}'), choice)?;
     if map.key != 0 {
-        let (sx, sy) = cell(mine::START);
-        use terrain::{CH, CW};
-        let mut n = 0;
-        for key in mine::keys(mine::HOME) {
-            let page = terrain::generate_with(&map, seed, key);
-            n += page.p.len();
-            if n > fluid::LIMIT {
-                return Err("Landing exceeds the particle budget".into());
-            }
-            if (sx - 2..=sx + 2).any(|x| {
-                (sy - 10..sy).any(|y| {
-                    let (i, j) = (x - key.0 * CW, y - key.1 * CH);
-                    (0..CW).contains(&i)
-                        && (0..CH).contains(&j)
-                        && page.cells[(i + CW * j) as usize] != AIR
-                })
-            }) {
-                return Err("The landing is obstructed".into());
-            }
-        }
+        check_site(&map, seed, mine::START)?;
     }
     MAP.set(map).map_err(|_| "World already initialized".into())
+}
+pub(crate) fn check_site(map: &Map, seed: u32, site: V) -> Result<(), String> {
+    let (sx, sy) = cell(site);
+    use terrain::{CH, CW};
+    let mut n = 0;
+    for key in mine::keys((
+        sx.div_euclid(CW) - mine::GRID.0 / 2,
+        sy.div_euclid(CH) - mine::GRID.1 / 2,
+    )) {
+        let page = terrain::generate_with(map, seed, key);
+        n += page.p.len();
+        if n > fluid::LIMIT {
+            return Err("Landing exceeds the particle budget".into());
+        }
+        if (sx - 2..=sx + 2).any(|x| {
+            (sy - 10..sy).any(|y| {
+                let (i, j) = (x - key.0 * CW, y - key.1 * CH);
+                (0..CW).contains(&i)
+                    && (0..CH).contains(&j)
+                    && page.cells[(i + CW * j) as usize] != AIR
+            })
+        }) {
+            return Err("The landing is obstructed".into());
+        }
+    }
+    Ok(())
 }
 
 pub fn check(seed: u32) -> Result<(), String> {

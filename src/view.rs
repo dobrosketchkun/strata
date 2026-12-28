@@ -288,26 +288,62 @@ impl Canvas {
                     _ => unreachable!(),
                 }
             }
+            // The underground art repeats in both axes. Blend opposite edges
+            // once here so a wide view cannot expose a straight texture seam.
+            if region != Pines {
+                for i in 0..16usize {
+                    let weight = (16 - i) as f32 / 32.;
+                    let mut join = |a: usize, b: usize| {
+                        let (left, right) = (layer.rgb[a], layer.rgb[b]);
+                        layer.rgb[a] = blend(left, right, weight);
+                        layer.rgb[b] = blend(right, left, weight);
+                    };
+                    for x in 0..640 {
+                        join(i * 640 + x, (359 - i) * 640 + x)
+                    }
+                    for y in 0..360 {
+                        join(y * 640 + i, y * 640 + 639 - i)
+                    }
+                }
+            }
             bg.backdrops.push(layer.rgb);
         }
         bg
     }
     pub fn render(&mut self, w: &World, offset: Cell, origin: Cell, bg: Option<&Canvas>) {
-        self.layers(w, offset, origin, bg);
+        self.layers(w, offset, origin, bg.map(|b| (b, worldgen::active())));
         self.illuminate(w, offset, origin, None);
     }
-    fn layers(&mut self, w: &World, offset: Cell, origin: Cell, bg: Option<&Canvas>) {
+    pub(crate) fn draft(
+        &mut self,
+        w: &World,
+        offset: Cell,
+        origin: Cell,
+        bg: &Canvas,
+        map: &worldgen::Map,
+    ) {
+        self.layers(w, offset, origin, Some((bg, map)));
+        self.illuminate(w, offset, origin, None);
+    }
+    fn layers(
+        &mut self,
+        w: &World,
+        offset: Cell,
+        origin: Cell,
+        bg: Option<(&Canvas, &worldgen::Map)>,
+    ) {
+        let layout = bg.map(|(_, map)| map);
         let (ox, oy) = offset;
         let x0 = ox + origin.0;
         let y0 = oy + origin.1;
         let width = self.w as usize;
         self.ids.fill(0);
         self.wet.fill(false);
-        if let Some(bg) = bg {
+        if let Some((bg, map)) = bg {
             let a = ((x0 as f32 * 0.47).floor() as i32).rem_euclid(bg.w) as usize;
             let b = (y0 as f32 * 0.47).floor() as i32;
             for (y, row) in self.rgb.chunks_mut(width).enumerate() {
-                let region = Region::at(y0 + y as i32);
+                let region = map.at(y0 + y as i32).style;
                 let which = match region {
                     Pines => 0,
                     Rime => 1,
@@ -333,9 +369,9 @@ impl Canvas {
                 }
                 // Fade the distant scenery as the camera passes a layer edge.
                 let wy = y0 + y as i32;
-                let next = Region::at(wy + 32);
+                let next = map.at(wy + 32).style;
                 if next != region && bg.backdrops.len() == 4 {
-                    let boundary = worldgen::active().edge(wy);
+                    let boundary = map.edge(wy);
                     let t = 1. - (boundary - wy) as f32 / 32.;
                     let layer = match next {
                         Rime => &bg.backdrops[1],
@@ -491,7 +527,7 @@ impl Canvas {
                     if entry.0 != (wx, wy) {
                         *entry = (
                             (wx, wy),
-                            surface(ROCK, (wx, wy), false, false, false, false, true),
+                            surface(ROCK, (wx, wy), false, false, false, false, layout),
                         );
                     }
                     let index = (j * self.w + i) as usize;
@@ -506,11 +542,10 @@ impl Canvas {
                     below,
                     side,
                     w.at((x, y - 3)) == WOOD && w.at((x, y + 3)) == WOOD,
-                    bg.is_some(),
+                    layout,
                 );
                 if m == WOOD
-                    && Region::at(wy) == Pines
-                    && bg.is_some()
+                    && layout.is_some_and(|map| map.at(wy).style == Pines)
                     && !(178..226).contains(&wx)
                     && (w.at((x - 5, y)) == WOOD || w.at((x + 5, y)) == WOOD)
                 {
@@ -625,7 +660,7 @@ impl Canvas {
                             !piece.cells.contains(&(a, b + 1)),
                             false,
                             piece.cells.contains(&(a, b + 3)),
-                            bg.is_some(),
+                            layout,
                         );
                         self.put((x, y), col, m)
                     }
@@ -880,13 +915,14 @@ fn surface(
     below: bool,
     side: bool,
     vertical: bool,
-    mine: bool,
+    layout: Option<&worldgen::Map>,
 ) -> u32 {
     let n = ((x as i64 * 17 + y as i64 * 41 + (x as i64 % 61) * (y as i64 % 61) * 7).rem_euclid(13)
         - 6) as f32;
     let a = x as f32;
     let b = y as f32;
-    let biome = mine.then(|| worldgen::active().at(y));
+    let mine = layout.is_some();
+    let biome = layout.map(|map| map.at(y));
     let region = biome.map_or(Sump, |b| b.style);
     match m {
         LAMP => 0xffcf52,
@@ -959,7 +995,12 @@ fn surface(
 pub fn mine_frame(g: &Mine, canvas: &mut Canvas, bg: &Canvas, aim: V) {
     debug_assert_eq!((canvas.w, canvas.h), g.zoom.size());
     let offset = cell(g.viewport() - g.origin);
-    canvas.layers(&g.world, offset, cell(g.origin), Some(bg));
+    canvas.layers(
+        &g.world,
+        offset,
+        cell(g.origin),
+        Some((bg, worldgen::active())),
+    );
     canvas.illuminate(&g.world, offset, cell(g.origin), Some((g, aim)));
     canvas.wildlife(g);
     canvas.diver(g, aim);

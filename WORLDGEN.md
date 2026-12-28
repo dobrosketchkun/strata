@@ -2,7 +2,33 @@
 
 Double-click **amber.bat** and choose **Amber Refinery** in the Field kit. The left still holds resin and sun dust. The right separator contains gold and oil. Shoot through the timber below either tank to release the contents. Visit Pine Ridge and come back to see the damage persist. The arrows under the destinations turn the page.
 
-## Add a biome
+## Visual editor
+
+Double-click **world-editor.bat** in a checkout or an extracted Windows build. The editor opens the default layout. For a first experiment use the arrows at the top to select **amber**. You can also run `world-editor.bat --world amber --seed 37`. Use `--templates` to open the painter or `--population` to open the population tables.
+
+### Try a new structure
+
+1. Select **Amber Refinery**. Click **Paint templates**. Use the arrows to choose **still**, then click **Duplicate**. Accept the suggested ID or type a new one.
+2. Select **Water** and drag a rectangle over part of the resin. Select **Lift rectangle** and click the water to reveal the resin again. **Undo** brings the water back. Right-click a painted cell to sample the material.
+3. Click **Back to world**. The copy follows your pointer. Click in open space away from the flag to place it. Each placement references the template. Future changes to that template appear at all of its placements.
+4. Click **Creature**, choose a creature with the arrows and click to place a fixed encounter. **Markers** shows gold circles at building origins and pink circles at encounter centers. Right-click a circle to remove that placement.
+5. Click **Save world**, then start **amber.bat**. Open the Field kit and visit **Amber Refinery**. Previewing another layout leaves the default launcher alone. Click **Set default** before saving to change which one it opens.
+
+### Navigate and edit
+
+- In **Pan** mode drag the map. Scroll over the map to zoom around the pointer. The zoom buttons work without a wheel. **Grid** shows chunk boundaries. **Recenter** returns to the selected layer's arrival flag. Change the seed with the arrows or click its number. The preview shows the initial generated state, including props and creatures. Run Expedition for movement, reactions and combat.
+- **Copy** creates a layout with the same biome IDs. A biome definition is shared by every layout that uses it. For independent changes, choose **New layer** and create a copy of the selected deep layer. You can also insert an existing biome absent from this layout. **Up** and **Down** reorder the deep layers. **Remove** takes the layer out of the layout and retains its definition for reuse. Pines and Sump stay at the top.
+- **Terrain** controls depth, cave scales, passage width, pocket threshold and ore width. A higher pocket threshold gives fewer natural deposits. Release a slider to regenerate. The arrows above the sliders choose a deep layer's visual style. Click **Name** or **Guide** to edit the Field kit text. Click **Rock** or **Rim** to enter a six-digit RGB color. An empty color restores the style's default.
+- In **Population**, use the upper arrows to switch between deposits, natural pockets, random structures, creatures and props. The lower arrows choose an item to add. Click an existing item to remove one occurrence. Repeat entries for more frequent picks. A new template starts with a timber beam and appears in the random structure choices as soon as you create it.
+- The template painter uses up to 128 overlapping rectangles. The small teal square marks the origin. The brighter blue **Air** brush cuts away existing terrain. Untouched cells preserve the terrain underneath. To replace the last rectangle, draw its replacement first. **Undo** and **Redo** track up to 64 edits across layouts and templates.
+
+### Saving a draft
+
+The editor reads `asset-pack/world.json` or starts with the bundled world if the file is absent. `STRATA_ASSETS` selects another pack directory. Saving checks all layouts at the preview seed, including each arrival window's particle budget and the miner's clearance. Check other seeds and encounter positions yourself. The editor preserves the previous file as `world.json.bak` and replaces the pack atomically. It refuses to overwrite an external change. Closing with unsaved edits offers **Keep editing**, **Discard** or **Save and close**.
+
+The editor never opens a player checkpoint. The save compatibility rules below still apply when you launch Expedition.
+
+## Add a biome in JSON
 
 In the portable folder edit `asset-pack/world.json`. From source, copy `assets/world.json` into `asset-pack` beside the launchers first. `STRATA_ASSETS` also accepts a pack directory. Save as UTF-8 and restart Expedition after editing.
 

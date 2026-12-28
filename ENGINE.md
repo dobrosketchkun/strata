@@ -207,6 +207,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 9 | **Scripted machines.** Attach Rhai functions to rigid bodies in the Workshop or a prefab. | Edit a fountain without restarting, reject a bad reload, then save and resume a kicked fuse in an unloaded chunk. |
 | 10 | **Gameplay scripts.** Control creature tactics, player abilities and world events in Expedition. | Check that cover blocks attacks, switching tools preserves cooldowns and a dormant creature resumes its script after loading. |
 | 11 | **World generation.** [Define layouts, biomes, structures and populations](WORLDGEN.md) in an asset pack. | Place a tank across four chunks, alter it and return after unloading. Switch layouts without touching the classic seed. |
+| 12 | **Visual world editor.** [Preview and edit world packs](WORLDGEN.md#visual-editor) in a separate window. | Duplicate a biome, paint a tank, place an encounter and reopen the pack. Verify that an obstructed landing or external file edit prevents replacement. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

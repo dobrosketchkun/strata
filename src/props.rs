@@ -74,6 +74,16 @@ impl PropArt for Prop {
 // A prop is generated once, by the page owning its original center. Its
 // subsequent location and damage state belong to the moving piece.
 pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
+    populate_with(worldgen::active(), seed, k, page, offset, w)
+}
+pub(crate) fn populate_with(
+    map: &worldgen::Map,
+    seed: u32,
+    k: Cell,
+    page: &Page,
+    offset: V,
+    w: &mut World,
+) {
     let start = xy((k.0 * CW, k.1 * CH));
     let inside = |p: V| point_in(p - start, xy((CW, CH)));
     for (p, prop) in [
@@ -91,7 +101,6 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
     if (0..=4).contains(&k.0) && (0..=2).contains(&k.1) {
         return;
     }
-    let map = worldgen::active();
     if map.biomes.iter().any(|r| {
         (r.site - start - xy((CW, CH)) * 0.5)
             .abs()

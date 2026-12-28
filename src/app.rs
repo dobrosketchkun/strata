@@ -6,7 +6,9 @@ use crate::{
     *,
 };
 use macroquad::prelude::*;
+mod atlas;
 mod editor;
+pub use atlas::run as world_editor;
 mod log;
 mod performance;
 mod powers;

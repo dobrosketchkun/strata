@@ -3,6 +3,13 @@ use strata::{app, checks};
 fn main() {
     app::init();
     let seed = app::number("--seed", 37) as u32;
+    if app::arg("--world-editor") {
+        macroquad::Window::from_config(
+            app::config("Strata / World editor", 1280, 800),
+            app::world_editor(seed),
+        );
+        return;
+    }
     app::init_world(seed);
     if app::arg("--check-world") {
         if let Err(e) = strata::worldgen::check(seed) {

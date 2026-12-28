@@ -21,6 +21,8 @@ The Lab remembers the last experiment you clicked and the brush size. A command-
 
 ## World generation
 
+Double-click **world-editor.bat** for the [visual editor](WORLDGEN.md#visual-editor). Choose a biome, adjust the cave sliders, and drag the preview to explore. **Paint templates** opens a grid for building your own structures. The editor writes `asset-pack/world.json` when you click **Save world**. Restart Expedition to play a saved layout.
+
 Double-click **amber.bat** and choose **Amber Refinery** in the Field kit. Break the resin still on the left or blast open the gold separator on the right. This layout inserts a new layer below the Sump. Use the arrows below the destinations for the next page. The regular Expedition launcher keeps the classic layout.
 
 Edit [world.json](assets/world.json) through an asset pack to change the layers, cave shapes, mineral deposits, buildings, creatures and props. See [Authoring worlds](WORLDGEN.md) for a complete biome example and save compatibility. Check a layout with `expedition.bat --check-world --world amber`.
