@@ -15,6 +15,51 @@ enum Mode {
     Pan,
     Building,
     Creature,
+    PickStart,
+}
+pub(super) enum TestAction {
+    None,
+    Step,
+    End(EndRun),
+}
+
+/// The game viewport starts at y = 0. Keep the controls outside its input area.
+pub(super) fn test_bar(g: &Mine, m: V, can_step: bool) -> TestAction {
+    panel(Rect::new(0., -56., 1152., 56.), DARK);
+    panel(Rect::new(0., -2., 1152., 2.), TEAL);
+    logo(14., -44.);
+    text("Playtest", 61., -41., 24, TEAL);
+    fit(
+        &format!(
+            "{}    /    Seed {}    /    Tick {}",
+            g.map.layout, g.seed, g.world.tick
+        ),
+        Rect::new(168., -48., 331., 38.),
+        17,
+        LIGHT,
+    );
+    fit(
+        "Changes are temporary",
+        Rect::new(502., -48., 220., 38.),
+        16,
+        DIM,
+    );
+    let step = Rect::new(735., -47., 99., 36.);
+    if can_step {
+        if button(step, "Step", false, m) {
+            return TestAction::Step;
+        }
+    } else {
+        panel(step, PANEL);
+        fit("Step", step, 17, DIM);
+    }
+    if button(Rect::new(842., -47., 99., 36.), "Reset", false, m) {
+        return TestAction::End(EndRun::ResetTest);
+    }
+    if button(Rect::new(949., -47., 188., 36.), "Back to editor", true, m) {
+        return TestAction::End(EndRun::Exit);
+    }
+    TestAction::None
 }
 enum Dialog {
     Close,
@@ -30,6 +75,8 @@ struct Atlas {
     preview: Preview,
     paint: paint::Painter,
     painting: bool,
+    picking: bool,
+    start: Option<V>,
     mode: Mode,
     creature: usize,
     page: usize,
@@ -79,9 +126,11 @@ fn glyph(m: V, r: Rect, s: &str, active: bool) -> bool {
 impl Atlas {
     fn new(d: Draft, seed: u32) -> Self {
         Self {
-            d,
             preview: Preview::new(seed),
             painting: arg("--templates"),
+            picking: false,
+            start: arg("--playtest").then(|| d.selected().site),
+            d,
             paint: Default::default(),
             mode: Mode::Pan,
             creature: 0,
@@ -284,16 +333,12 @@ impl Atlas {
         ) {
             self.d.change(|doc, s| doc["default"] = json!(s.layout))?;
         }
-        fit(
-            if self.d.dirty() {
-                "Unsaved edits"
-            } else {
-                "world.json"
-            },
-            Rect::new(685., 13., 153., 38.),
-            16,
-            if self.d.dirty() { AMBER } else { DIM },
-        );
+        let play = Rect::new(686., 13., 150., 38.);
+        if face(play, true, m) {
+            self.start = Some(self.d.selected().site);
+        }
+        draw_triangle(v(710., 24.), v(710., 40.), v(723., 32.), color(TEAL));
+        fit("Playtest", Rect::new(724., 13., 99., 38.), 18, TEAL);
         for (i, (label, active)) in [("Undo", self.d.can_undo()), ("Redo", self.d.can_redo())]
             .into_iter()
             .enumerate()
@@ -305,7 +350,13 @@ impl Atlas {
             }
             fit(label, r, 16, if active { LIGHT } else { DIM });
         }
-        if button(Rect::new(1020., 13., 136., 38.), "Save world", true, m) {
+        let save = Rect::new(1020., 13., 136., 38.);
+        let pressed = face(save, false, m);
+        fit("Save world", save, 17, LIGHT);
+        if self.d.dirty() {
+            draw_circle(1141., 32., 4., color(AMBER));
+        }
+        if pressed {
             self.save()?
         }
         if button(Rect::new(1164., 13., 96., 38.), "Close", false, m) {
@@ -359,8 +410,17 @@ impl Atlas {
             self.preview.scale = (self.preview.scale + 1).min(4)
         }
         let c = entities::catalog();
-        self.preview
-            .draw(&mut self.d, m, self.mode, &c.creatures[self.creature].id)?;
+        let active = if self.picking {
+            Mode::PickStart
+        } else {
+            self.mode
+        };
+        if let Some(p) =
+            self.preview
+                .draw(&mut self.d, m, active, &c.creatures[self.creature].id)?
+        {
+            self.start = Some(p);
+        }
         frame(Rect::new(20., 666., 888., 86.));
         for (i, (label, mode)) in [
             ("Pan", Mode::Pan),
@@ -374,9 +434,10 @@ impl Atlas {
                 m,
                 Rect::new(32. + i as f32 * 111., 678., 105., 36.),
                 label,
-                mode == self.mode,
+                mode == active,
             ) {
                 self.mode = mode;
+                self.picking = false;
                 self.notice.clear();
             }
         }
@@ -392,10 +453,14 @@ impl Atlas {
         }
         if button(Rect::new(733., 678., 161., 36.), "Paint templates", true, m) {
             self.painting = true;
+            self.picking = false;
             self.notice.clear();
         }
         text(
-            match self.mode {
+            match active {
+                Mode::PickStart => {
+                    "Click open space to play here. The outline shows the miner's clearance."
+                }
                 Mode::Pan => {
                     "Drag the map to explore. Scroll to zoom. The flag marks the arrival point."
                 }
@@ -411,6 +476,19 @@ impl Atlas {
             16,
             DIM,
         );
+        if button(
+            Rect::new(20., 759., 144., 34.),
+            if self.picking {
+                "Cancel start"
+            } else {
+                "Pick start"
+            },
+            self.picking,
+            m,
+        ) {
+            self.picking = !self.picking;
+            self.notice.clear();
+        }
         self.inspector(m)
     }
     fn templates(&mut self, m: V, r: Rect) {
@@ -473,14 +551,14 @@ pub async fn run(seed: u32) {
                         if a.painting {
                             "Templates are shared by all layouts that use them."
                         } else {
-                            "Generated preview    /    Changes stay in the editor until you save."
+                            "Playtest starts at the flag. Use Pick start to try a different spot."
                         }
                     } else {
                         &a.notice
                     };
                     fit(
                         hint,
-                        Rect::new(20., 759., 1240., 34.),
+                        Rect::new(176., 759., 928., 34.),
                         17,
                         if a.error && !a.notice.is_empty() {
                             AMBER
@@ -488,6 +566,37 @@ pub async fn run(seed: u32) {
                             TEAL
                         },
                     );
+                    if a.d.dirty() {
+                        fit(
+                            "Unsaved edits",
+                            Rect::new(1110., 759., 150., 34.),
+                            17,
+                            AMBER,
+                        );
+                    }
+                }
+                if let Some(start) = a.start.take() {
+                    loop {
+                        let game = match Mine::playtest(a.preview.seed, a.d.map.clone(), start) {
+                            Ok(g) => g,
+                            Err(e) => {
+                                a.notify(e, true);
+                                break;
+                            }
+                        };
+                        a.picking = false;
+                        // Consume the launch/reset click before the game sees input.
+                        next_frame().await;
+                        let end = play(game, progress::Progress::playtest(start), false).await;
+                        show_mouse(true);
+                        if matches!(end, EndRun::Exit) {
+                            if arg("--capture") {
+                                return;
+                            }
+                            a.notify("Playtest stopped. Your draft is unchanged.", false);
+                            break;
+                        }
+                    }
                 }
             }
         }

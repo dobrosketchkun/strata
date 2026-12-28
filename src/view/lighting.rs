@@ -55,7 +55,13 @@ impl LightMap {
         self.outgoing[i] = self.outgoing[i].max(color);
         self.incoming[i] = self.outgoing[i];
     }
-    fn collect(&mut self, ids: &[u8], width: usize, tick: usize, mine_y: Option<i32>) -> bool {
+    fn collect(
+        &mut self,
+        ids: &[u8],
+        width: usize,
+        tick: usize,
+        biome: Option<(&worldgen::Map, i32)>,
+    ) -> bool {
         let t = tick as f32;
         let pulse = light(134., 30., 6.) * (0.65 + 0.3 * (t * 0.5).sin());
         let flame = light(155., 60., 9.) * (0.91 + 0.09 * (t * 0.42).sin());
@@ -73,7 +79,9 @@ impl LightMap {
                     self.transmission[i] *= 0.94;
                 }
                 let color = match id {
-                    LAMP if mine_y.is_some_and(|y0| Region::at(y0 + y as i32) == Bloom) => {
+                    LAMP if biome
+                        .is_some_and(|(layout, y0)| layout.at(y0 + y as i32).style == Bloom) =>
+                    {
                         light(164., 45., 83.)
                     }
                     LAMP => light(173., 92., 18.),
@@ -238,7 +246,12 @@ impl Canvas {
             let size = (self.w, self.h);
             let map = &mut self.lights;
             map.reset(size, world);
-            let mut active = map.collect(&self.ids, self.w as usize, w.tick, mine.map(|_| world.1));
+            let mut active = map.collect(
+                &self.ids,
+                self.w as usize,
+                w.tick,
+                mine.map(|(g, _)| (g.map.as_ref(), world.1)),
+            );
             let mut source = |p: V, color: Vec4| {
                 if point_in(p, xy(size)) {
                     map.emit(map.index(p.x as usize, p.y as usize), color);

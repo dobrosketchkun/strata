@@ -32,7 +32,10 @@ the destinations to reach the last biome. Amber saves separately.
 WORLD EDITOR
 Double-click world-editor.bat. Pick a layer and drag the map to explore.
 Choose Paint templates to draw structures. Back to world lets you place
-copies. Set default chooses the layout for Expedition.exe. Save world
+copies. Playtest starts at the flag. Pick start lets you click a spot.
+Step advances one tick and pauses. Reset starts the test over. Back to
+editor discards the run and keeps your edits. Tests leave saves alone.
+Set default chooses the layout for Expedition.exe. Save world
 writes asset-pack/world.json. Restart Expedition to play the changes.
 The previous pack is kept as world.json.bak. See WORLDGEN.md for examples.
 

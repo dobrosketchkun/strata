@@ -3,7 +3,7 @@ use crate::props::PropArt;
 use crate::{
     fluid::{Kind::*, COLORS},
     mine::Mine,
-    regions::{Region, Region::*},
+    regions::Region::*,
     world::World,
     *,
 };
@@ -995,12 +995,7 @@ fn surface(
 pub fn mine_frame(g: &Mine, canvas: &mut Canvas, bg: &Canvas, aim: V) {
     debug_assert_eq!((canvas.w, canvas.h), g.zoom.size());
     let offset = cell(g.viewport() - g.origin);
-    canvas.layers(
-        &g.world,
-        offset,
-        cell(g.origin),
-        Some((bg, worldgen::active())),
-    );
+    canvas.layers(&g.world, offset, cell(g.origin), Some((bg, &g.map)));
     canvas.illuminate(&g.world, offset, cell(g.origin), Some((g, aim)));
     canvas.wildlife(g);
     canvas.diver(g, aim);

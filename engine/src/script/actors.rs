@@ -16,7 +16,7 @@ pub struct Signals {
     pub grounded: bool,
     pub visible: bool,
     pub ready: bool,
-    pub region: &'static str,
+    pub region: String,
     pub entered: bool,
     pub blasts: usize,
     pub kills: u32,
@@ -107,7 +107,7 @@ pub(super) fn register(engine: &mut Engine) {
         .register_get("visible", |a: &mut Actor| a.signals.visible)
         .register_get("ready", |a: &mut Actor| a.signals.ready)
         .register_get("entered", |a: &mut Actor| a.signals.entered)
-        .register_get("region", |a: &mut Actor| a.signals.region.to_owned())
+        .register_get("region", |a: &mut Actor| a.signals.region.clone())
         .register_get("blasts", |a: &mut Actor| a.signals.blasts as i64)
         .register_get("kills", |a: &mut Actor| a.signals.kills as i64)
         .register_get("hurt", |a: &mut Actor| a.signals.hurt as i64)
@@ -186,7 +186,7 @@ impl Director {
         for signals in [
             Signals {
                 health: 100,
-                region: "Pines",
+                region: "Pines".into(),
                 ..Signals::default()
             },
             Signals {
@@ -195,7 +195,7 @@ impl Director {
                 grounded: true,
                 visible: true,
                 ready: true,
-                region: "Sump",
+                region: "Sump".into(),
                 entered: true,
                 blasts: 1,
                 kills: 1,

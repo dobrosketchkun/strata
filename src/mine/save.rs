@@ -122,7 +122,7 @@ impl State {
             .collect();
         Self {
             seed: g.seed,
-            world_key: worldgen::active().key,
+            world_key: g.map.key,
             material_keys: engine::materials::registry()
                 .extras()
                 .iter()

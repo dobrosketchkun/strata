@@ -21,7 +21,7 @@ The Lab remembers the last experiment you clicked and the brush size. A command-
 
 ## World generation
 
-Double-click **world-editor.bat** for the [visual editor](WORLDGEN.md#visual-editor). Choose a biome, adjust the cave sliders, and drag the preview to explore. **Paint templates** opens a grid for building your own structures. The editor writes `asset-pack/world.json` when you click **Save world**. Restart Expedition to play a saved layout.
+Double-click **world-editor.bat** for the [visual editor](WORLDGEN.md#visual-editor). Choose a biome, adjust the cave sliders, and drag the preview to explore. **Paint templates** opens a grid for building your own structures. Click **Playtest** to run the unsaved draft at the flag or **Pick start** to choose a spot. **Back to editor** discards the run and keeps your edits. See [playtesting a draft](WORLDGEN.md#playtest-a-draft). **Save world** writes `asset-pack/world.json`. Restart Expedition to play a saved layout.
 
 Double-click **amber.bat** and choose **Amber Refinery** in the Field kit. Break the resin still on the left or blast open the gold separator on the right. This layout inserts a new layer below the Sump. Use the arrows below the destinations for the next page. The regular Expedition launcher keeps the classic layout.
 

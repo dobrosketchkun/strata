@@ -208,6 +208,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 10 | **Gameplay scripts.** Control creature tactics, player abilities and world events in Expedition. | Check that cover blocks attacks, switching tools preserves cooldowns and a dormant creature resumes its script after loading. |
 | 11 | **World generation.** [Define layouts, biomes, structures and populations](WORLDGEN.md) in an asset pack. | Place a tank across four chunks, alter it and return after unloading. Switch layouts without touching the classic seed. |
 | 12 | **Visual world editor.** [Preview and edit world packs](WORLDGEN.md#visual-editor) in a separate window. | Duplicate a biome, paint a tank, place an encounter and reopen the pack. Verify that an obstructed landing or external file edit prevents replacement. |
+| 13 | **World playtesting.** [Run a draft](WORLDGEN.md#playtest-a-draft) through Expedition in the editor. Each mine shares an immutable map with its generator, renderer and script bindings. | Blast a tank, step the simulation, travel and reset. Return to the same draft and undo the last edit. Check that saves and preferences are unchanged. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

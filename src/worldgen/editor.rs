@@ -1,4 +1,4 @@
-//! The editor owns a draft. It never installs it into a running Expedition.
+//! Each revision compiles to an immutable map that a playtest can share.
 use super::*;
 use rayon::prelude::*;
 use serde_json::{json, Value};
@@ -25,7 +25,7 @@ pub struct Draft {
     current: Version,
     undo: Vec<Version>,
     redo: Vec<Version>,
-    pub map: Map,
+    pub map: Arc<Map>,
     pub revision: u64,
 }
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -76,7 +76,7 @@ impl Draft {
             current: Version { doc, selection },
             undo: vec![],
             redo: vec![],
-            map,
+            map: Arc::new(map),
             revision: 0,
         })
     }
@@ -114,7 +114,7 @@ impl Draft {
     pub fn select_layout(&mut self, name: &str) -> Result<(), String> {
         let map = Map::parse(&self.doc().to_string(), Some(name))?;
         self.current.selection.layout = map.layout.clone();
-        self.map = map;
+        self.map = Arc::new(map);
         self.select_biome(2);
         self.revision += 1;
         Ok(())
@@ -124,7 +124,7 @@ impl Draft {
         if !map.biomes.iter().any(|b| b.id == next.selection.biome) {
             return Err("Select an active biome".into());
         }
-        self.map = map;
+        self.map = Arc::new(map);
         self.revision += 1;
         Ok(std::mem::replace(&mut self.current, next))
     }
@@ -291,6 +291,67 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mine::{Input, Mine};
+
+    #[test]
+    fn playtest_uses_draft_for_streaming_and_resets_destruction() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Draft::open(dir.path(), Some("amber")).unwrap();
+        d.paint((-6, -11), (6, -3), "Water").unwrap();
+        d.place("encounters", "Wing", (31, -24)).unwrap();
+        d.paint((0, 0), (0, 0), "rock").unwrap();
+        d.history(false).unwrap();
+        let before = d.doc().clone();
+        let site = d.selected().site;
+        let tank = site + v(-85., -29.);
+        let check = |g: &Mine| {
+            assert!(g
+                .world
+                .p
+                .iter()
+                .any(|q| q.kind == Kind::Water && cell(q.p + g.origin) == cell(tank)));
+            assert!(g
+                .wildlife
+                .mobs
+                .iter()
+                .any(|m| m.profile().id == "Wing" && m.pos + g.origin == site + v(31., -24.)));
+        };
+        let mut g = Mine::playtest(37, d.map.clone(), d.map.biomes[0].site).unwrap();
+        assert!(!point_in(tank - g.origin, xy(mine::SIZE)));
+        g.visit(d.selected());
+        check(&g);
+        let original = g.world.cells.clone();
+        g.advance(Input {
+            aim: Some(site + v(0., 22.)),
+            ..Input::default()
+        });
+        assert_eq!(g.world.tick, 1);
+        assert!(g.tracer.is_some());
+        assert!(g.world.cells != original);
+        drop(g);
+        let reset = Mine::playtest(37, d.map.clone(), site).unwrap();
+        check(&reset);
+        assert_eq!(reset.world.tick, 0);
+        assert!(reset.world.cells == original);
+        assert_eq!(d.doc(), &before);
+        assert!(d.dirty() && d.can_redo() && d.can_undo());
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+        assert_ne!(active().key, d.map.key);
+    }
+
+    #[test]
+    fn playtest_rejects_a_blocked_point_without_relocating_the_miner() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = Draft::open(dir.path(), Some("amber")).unwrap();
+        let site = d.selected().site;
+        let start = site - v(0., 11.);
+        let g = Mine::playtest(92, d.map.clone(), start).unwrap();
+        assert_eq!((g.seed, g.pos), (92, start));
+        let blocked = site + v(0., 5.);
+        assert!(g.solid(blocked));
+        assert!(Mine::playtest(92, d.map.clone(), blocked).is_err());
+        assert!(!d.dirty());
+    }
     #[test]
     fn insert_existing_layer_reuses_definition_and_survives_undo() {
         let root = tempfile::tempdir().unwrap();

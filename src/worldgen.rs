@@ -1,13 +1,17 @@
 //! Compile pack references once. Chunk generation only reads the resulting tables.
 use crate::{entities, fluid::Kind, regions::Region, *};
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::Path, sync::OnceLock};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 pub(crate) mod editor;
 #[cfg(test)]
 mod tests;
 
 pub const DEFAULT: &str = include_str!("../assets/world.json");
-static MAP: OnceLock<Map> = OnceLock::new();
+static MAP: OnceLock<Arc<Map>> = OnceLock::new();
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -411,7 +415,10 @@ impl Map {
     }
 }
 pub fn active() -> &'static Map {
-    MAP.get_or_init(|| Map::parse(DEFAULT, None).expect("bundled world"))
+    shared()
+}
+pub(crate) fn shared() -> &'static Arc<Map> {
+    MAP.get_or_init(|| Arc::new(Map::parse(DEFAULT, None).expect("bundled world")))
 }
 pub fn load(root: &Path, choice: Option<&str>, seed: u32) -> Result<(), String> {
     let text = match std::fs::read_to_string(root.join("world.json")) {
@@ -423,7 +430,8 @@ pub fn load(root: &Path, choice: Option<&str>, seed: u32) -> Result<(), String> 
     if map.key != 0 {
         check_site(&map, seed, mine::START)?;
     }
-    MAP.set(map).map_err(|_| "World already initialized".into())
+    MAP.set(Arc::new(map))
+        .map_err(|_| "World already initialized".into())
 }
 pub(crate) fn check_site(map: &Map, seed: u32, site: V) -> Result<(), String> {
     let (sx, sy) = cell(site);

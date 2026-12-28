@@ -637,7 +637,7 @@ fn field_kit(
         return true;
     }
 
-    let map = worldgen::active();
+    let map = g.map.clone();
     let current = map.at(g.pos.y as i32);
     let mut guide = &current.guide;
     let pages = map.biomes.len().div_ceil(5);
@@ -769,10 +769,25 @@ fn resize_view(g: &mut Mine, canvas: &mut Canvas, texture: &mut Texture2D, zoom:
     }
 }
 pub async fn expedition(seed: u32) {
-    let mut settings = settings::Settings::new(false);
-    let mut frames = 0;
     prevent_quit();
-    let (mut progress, mut g, resumed) = progress::Progress::start(seed);
+    let (progress, g, resumed) = progress::Progress::start(seed);
+    play(g, progress, resumed).await;
+}
+
+enum EndRun {
+    Exit,
+    ResetTest,
+}
+
+async fn play(mut g: Mine, mut progress: progress::Progress, resumed: bool) -> EndRun {
+    let testing = progress.test_start.is_some();
+    let mut settings = if testing {
+        settings::Settings::playtest()
+    } else {
+        settings::Settings::new(false)
+    };
+    let mut frames = 0;
+    let seed = g.seed;
     if !resumed {
         g.zoom = settings.live.zoom;
     }
@@ -782,12 +797,12 @@ pub async fn expedition(seed: u32) {
     let display = xy(DISPLAY);
     let bg = Canvas::background(seed);
     let mut clock = Clock::default();
-    let mut paused = resumed || arg("--paused") || settings.live.start_paused;
+    let mut paused = resumed || arg("--paused") || (!testing && settings.live.start_paused);
     let mut queued = None;
     let mut kick_mode = false;
     let mut kick = None;
     let mut attacking = false;
-    let mut destinations = worldgen::active().at(g.pos.y as i32).index as usize / 5;
+    let mut destinations = g.map.at(g.pos.y as i32).index as usize / 5;
     let mut kit = arg("--kit") || arg("--powers");
     let mut powers = powers::Panel::new(arg("--powers"));
     let mut shelf = sample::Shelf::new();
@@ -805,7 +820,24 @@ pub async fn expedition(seed: u32) {
     monitor.lighting = settings.live.lighting;
     loop {
         let frame_start = std::time::Instant::now();
-        let m = ui(v(1152., 716.));
+        let m = ui_with_header(v(1152., 716.), if testing { 56. } else { 0. });
+        let mut step = false;
+        if testing {
+            match atlas::test_bar(&g, m, !kit && !field.open && g.health > 0) {
+                atlas::TestAction::End(end) => {
+                    // Keep the last world frame visible through the transition.
+                    canvas.draw(&texture, V::ZERO, display);
+                    return end;
+                }
+                atlas::TestAction::Step => {
+                    paused = true;
+                    step = true;
+                    queued = None;
+                    kick = None;
+                }
+                atlas::TestAction::None => {}
+            }
+        }
         progress.poll();
         let escape = is_key_pressed(KeyCode::Escape);
         if is_quit_requested()
@@ -864,7 +896,7 @@ pub async fn expedition(seed: u32) {
             monitor.clear();
             frames += 1;
             if frames == 32 && arg("--capture") {
-                capture_ui("expedition");
+                capture_ui(if testing { "playtest" } else { "expedition" });
                 break;
             }
             next_frame().await;
@@ -879,7 +911,7 @@ pub async fn expedition(seed: u32) {
             }
             frames += 1;
             if frames == 32 && arg("--capture") {
-                capture_ui("expedition");
+                capture_ui(if testing { "playtest" } else { "expedition" });
                 break;
             }
             next_frame().await;
@@ -890,7 +922,19 @@ pub async fn expedition(seed: u32) {
         panel(Rect::new(0., 648., 1152., 68.), PANEL);
         panel(Rect::new(0., 648., 1152., 2.), LINE);
         monitor.toggle(Rect::new(441., 654., 84., 29.), m);
-        settings.gear(Rect::new(531., 654., 36., 29.), m);
+        let gear = Rect::new(531., 654., 36., 29.);
+        if testing {
+            if button(
+                gear,
+                if monitor.lighting { "Lit" } else { "Flat" },
+                monitor.lighting,
+                m,
+            ) {
+                monitor.lighting = !monitor.lighting;
+            }
+        } else {
+            settings.gear(gear, m);
+        }
         settings.show_zoom(g.zoom);
         if !kit {
             monitor.slide(m);
@@ -981,7 +1025,7 @@ pub async fn expedition(seed: u32) {
             false,
             m,
         ) {
-            g.home();
+            progress.revive(&mut g);
             kick = None;
             queued = None
         }
@@ -1004,7 +1048,7 @@ pub async fn expedition(seed: u32) {
         let key = is_key_down;
         let running = !paused && !kit && !down;
         let mut probe = monitor.begin(frame_start, &mut g.world, running);
-        for _ in 0..clock.due(get_frame_time() as f64, !running, false) {
+        for _ in 0..clock.due(get_frame_time() as f64, !running, step) {
             if g.health == 0 {
                 break;
             }
@@ -1071,7 +1115,7 @@ pub async fn expedition(seed: u32) {
                 true,
                 m,
             ) {
-                g.home()
+                progress.revive(&mut g)
             }
         }
         if kit
@@ -1113,7 +1157,7 @@ pub async fn expedition(seed: u32) {
             queued = None;
         }
         fit(
-            &worldgen::active().at(g.pos.y as i32).name,
+            &g.map.at(g.pos.y as i32).name,
             Rect::new(10., 685., 128., 26.),
             17,
             0xffcd7e,
@@ -1205,7 +1249,7 @@ pub async fn expedition(seed: u32) {
         }
         frames += 1;
         if frames == 32 && arg("--capture") {
-            capture_ui("expedition");
+            capture_ui(if testing { "playtest" } else { "expedition" });
             break;
         }
         next_frame().await;
@@ -1213,6 +1257,7 @@ pub async fn expedition(seed: u32) {
             monitor.record(probe);
         }
     }
+    EndRun::Exit
 }
 pub fn snapshot(mine: bool, seed: u32) {
     let dir = std::path::Path::new("target/previews");

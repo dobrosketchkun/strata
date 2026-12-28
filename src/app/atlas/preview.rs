@@ -109,7 +109,13 @@ impl Preview {
         self.revision = d.revision;
         self.rendered = Some(key);
     }
-    pub fn draw(&mut self, d: &mut Draft, m: V, mode: Mode, creature: &str) -> Result<(), String> {
+    pub fn draw(
+        &mut self,
+        d: &mut Draft,
+        m: V,
+        mode: Mode,
+        creature: &str,
+    ) -> Result<Option<V>, String> {
         self.sync(d);
         let r = VIEWPORT;
         let pos = v(r.x, r.y);
@@ -205,7 +211,14 @@ impl Preview {
                 (site.y as i32) - d.map.ground
             )
         };
-        if inside {
+        let mut start = None;
+        if inside && mode == Mode::PickStart {
+            let p = screen(at - v(2., 10.));
+            draw_rectangle_lines(p.x, p.y, 5. * scale, 10. * scale, 2., color(TEAL));
+            if is_mouse_button_pressed(MouseButton::Left) {
+                start = Some(at);
+            }
+        } else if inside {
             if let Some((group, i)) = nearest {
                 label = format!(
                     "{}    /    Right-click to remove",
@@ -254,7 +267,7 @@ impl Preview {
             16,
             DIM,
         );
-        Ok(())
+        Ok(start)
     }
 }
 

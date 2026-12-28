@@ -335,7 +335,7 @@ impl Mine {
         Signals {
             health: self.health,
             grounded: self.grounded,
-            region: &worldgen::active().at(self.pos.y as i32).id,
+            region: self.map.at(self.pos.y as i32).id.clone(),
             tick: self.world.tick,
             ..Signals::default()
         }
@@ -368,7 +368,7 @@ impl Mine {
     }
 
     pub(crate) fn world_events(&mut self, before_kills: u32, before_health: i32) {
-        let region = worldgen::active().at(self.pos.y as i32).index;
+        let region = self.map.at(self.pos.y as i32).index;
         let prev = self.powers.previous_region.replace(region);
         if self.powers.events.is_empty() || self.health == 0 {
             return;

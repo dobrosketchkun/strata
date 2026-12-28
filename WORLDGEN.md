@@ -14,9 +14,19 @@ Double-click **world-editor.bat** in a checkout or an extracted Windows build. T
 4. Click **Creature**, choose a creature with the arrows and click to place a fixed encounter. **Markers** shows gold circles at building origins and pink circles at encounter centers. Right-click a circle to remove that placement.
 5. Click **Save world**, then start **amber.bat**. Open the Field kit and visit **Amber Refinery**. Previewing another layout leaves the default launcher alone. Click **Set default** before saving to change which one it opens.
 
+### Playtest a draft
+
+Click **Playtest** on the map or in the template painter. Expedition opens in the same window at the selected layer's flag, using the current seed and all unsaved edits. A template needs a placement to appear in the world. To start near a distant structure, click **Pick start** below the map and click open space. The outline marks the miner's body with the feet at the pointer. If the start is blocked, choose another spot.
+
+- Hold right click to fly. Click the timber under a tank to blast it. Open **Field kit** to travel, switch tools or place enemies. **Home** and **Revive** return to your test start and keep the damage.
+- **Step** runs one simulation tick and pauses. Click it repeatedly to inspect a reaction or click **Play** to resume. **Reset** regenerates the same draft at the same start, including any chunks visited during the test.
+- **Back to editor** discards the entire run and restores the editor view with its history intact. Tests leave checkpoints, saved settings and world files alone. Use **Save world** in the editor to keep design changes.
+
+To open a test directly, run `world-editor.bat --world amber --playtest`. Add `--paused` to inspect tick zero.
+
 ### Navigate and edit
 
-- In **Pan** mode drag the map. Scroll over the map to zoom around the pointer. The zoom buttons work without a wheel. **Grid** shows chunk boundaries. **Recenter** returns to the selected layer's arrival flag. Change the seed with the arrows or click its number. The preview shows the initial generated state, including props and creatures. Run Expedition for movement, reactions and combat.
+- In **Pan** mode drag the map. Scroll over the map to zoom around the pointer. The zoom buttons work without a wheel. **Grid** shows chunk boundaries. **Recenter** returns to the selected layer's arrival flag. Change the seed with the arrows or click its number. The map shows the initial generated state, including props and creatures. Click **Playtest** for movement, reactions and combat.
 - **Copy** creates a layout with the same biome IDs. A biome definition is shared by every layout that uses it. For independent changes, choose **New layer** and create a copy of the selected deep layer. You can also insert an existing biome absent from this layout. **Up** and **Down** reorder the deep layers. **Remove** takes the layer out of the layout and retains its definition for reuse. Pines and Sump stay at the top.
 - **Terrain** controls depth, cave scales, passage width, pocket threshold and ore width. A higher pocket threshold gives fewer natural deposits. Release a slider to regenerate. The arrows above the sliders choose a deep layer's visual style. Click **Name** or **Guide** to edit the Field kit text. Click **Rock** or **Rim** to enter a six-digit RGB color. An empty color restores the style's default.
 - In **Population**, use the upper arrows to switch between deposits, natural pockets, random structures, creatures and props. The lower arrows choose an item to add. Click an existing item to remove one occurrence. Repeat entries for more frequent picks. A new template starts with a timber beam and appears in the random structure choices as soon as you create it.

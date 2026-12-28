@@ -11,6 +11,7 @@ pub(crate) mod save;
 use std::{
     collections::{HashMap, HashSet},
     io,
+    sync::Arc,
 };
 pub(crate) const TERRAIN_OPTIONS: world::WorldOptions = world::WorldOptions {
     tile_size: Some((CW, CH)),
@@ -154,6 +155,7 @@ pub struct Input {
     pub kick: Option<V>,
 }
 pub struct Mine {
+    pub(crate) map: Arc<worldgen::Map>,
     pub world: World,
     pub powers: powers::Powers,
     pub wildlife: monsters::Wildlife,
@@ -190,7 +192,11 @@ impl Mine {
         mine
     }
     fn empty(seed: u32) -> io::Result<Self> {
+        Self::with_map(seed, worldgen::shared().clone())
+    }
+    fn with_map(seed: u32, map: Arc<worldgen::Map>) -> io::Result<Self> {
         Ok(Self {
+            map,
             wildlife: Default::default(),
             powers: Default::default(),
             health: 100,
@@ -222,12 +228,27 @@ impl Mine {
         self.travel(regions::Region::Sump)
     }
     pub fn travel(&mut self, region: regions::Region) {
-        if let Some(biome) = worldgen::active().style(region) {
-            self.visit(biome);
+        if let Some(biome) = self.map.style(region) {
+            self.land(biome.site);
         }
     }
     pub fn visit(&mut self, biome: &worldgen::Biome) {
-        let dest = biome.site;
+        self.land(biome.site);
+    }
+    /// Start directly at the requested point. Generating Home first would
+    /// populate unrelated chunks and could fail for a work-in-progress map.
+    pub(crate) fn playtest(seed: u32, map: Arc<worldgen::Map>, start: V) -> Result<Self, String> {
+        let mut g = Self::with_map(seed, map).map_err(|e| e.to_string())?;
+        g.land(start);
+        if g.blocked {
+            return Err("Cannot load the play area. Check its particle budget.".into());
+        }
+        if g.pos != start || g.solid(start) {
+            return Err("Blocked start. Choose open space or clear the landing.".into());
+        }
+        Ok(g)
+    }
+    pub(crate) fn land(&mut self, dest: V) {
         let k = key(dest);
         self.blocked = !self.shift((k.0 - GRID.0 / 2, k.1 - GRID.1 / 2));
         if !self.blocked {
@@ -272,12 +293,13 @@ impl Mine {
         let new: HashSet<_> = keys(anchor).collect();
         let seed = self.seed;
         let cache = &self.cache;
+        let map = &self.map;
         let incoming: Vec<_> = keys(anchor).filter(|k| !self.active.contains(k)).collect();
         let incoming: io::Result<Vec<_>> = incoming
             .into_par_iter()
             .map(|k| match cache.read(k)? {
                 Some(bytes) => Ok((k, Page::decode(&bytes, (CW, CH))?, true)),
-                None => Ok((k, generate(seed, k), false)),
+                None => Ok((k, generate_with(map, seed, k), false)),
             })
             .collect();
         let incoming = match incoming {
@@ -417,8 +439,9 @@ impl Mine {
         }
         self.wildlife.shift(self.origin, next, xy(SIZE), &new);
         for (k, page) in fresh {
-            self.wildlife.populate(seed, k, &page, origin(k) - next);
-            props::populate(seed, k, &page, origin(k) - next, w);
+            self.wildlife
+                .populate_with(map, seed, k, &page, origin(k) - next);
+            props::populate_with(map, seed, k, &page, origin(k) - next, w);
         }
         w.p = particles;
         w.cells = cells;

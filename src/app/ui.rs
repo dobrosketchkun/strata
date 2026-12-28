@@ -208,14 +208,19 @@ pub(super) fn fit_hint(s: &str, r: Rect) {
     fit(b.trim_start(), Rect::new(r.x, r.y + h, r.w, h), 14, DIM);
 }
 pub(super) fn ui(size: V) -> V {
+    ui_with_header(size, 0.)
+}
+/// Reserve space above the normal viewport without shifting game coordinates.
+pub(super) fn ui_with_header(size: V, header: f32) -> V {
     clear_background(color(DARK));
-    let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., size.x, size.y));
+    let size = size + v(0., header);
+    let mut camera = Camera2D::from_display_rect(Rect::new(0., -header, size.x, size.y));
     let actual = v(screen_width(), screen_height());
     let scale = (actual / size).min_element();
     camera.zoom = V::splat(2. * scale) / actual;
     set_camera(&camera);
     let p: V = mouse_position().into();
-    (p - actual * 0.5) / scale + size * 0.5
+    (p - actual * 0.5) / scale + camera.target
 }
 pub(super) fn palette(i: usize) -> u32 {
     match brush(i) {

@@ -19,6 +19,7 @@ pub(super) enum Action {
     Restart,
 }
 pub(super) struct Progress {
+    pub test_start: Option<V>,
     slot: Option<Arc<Mutex<Slot>>>,
     writing: Option<JoinHandle<io::Result<()>>>,
     last_attempt: usize,
@@ -34,14 +35,34 @@ impl Progress {
         Self::open(seed, root)
     }
 
-    fn open(seed: u32, root: Option<&Path>) -> (Self, Mine, bool) {
-        let mut ui = Self {
+    fn temporary() -> Self {
+        Self {
+            test_start: None,
             slot: None,
             writing: None,
             last_attempt: 0,
             prompt: None,
             status: "Temporary run".into(),
-        };
+        }
+    }
+
+    pub fn playtest(start: V) -> Self {
+        Self {
+            test_start: Some(start),
+            status: "Playtest".into(),
+            ..Self::temporary()
+        }
+    }
+
+    pub fn revive(&self, g: &mut Mine) {
+        match self.test_start {
+            Some(start) => g.land(start),
+            None => g.home(),
+        }
+    }
+
+    fn open(seed: u32, root: Option<&Path>) -> (Self, Mine, bool) {
+        let mut ui = Self::temporary();
         if let Some(root) = root {
             match Slot::open(root, seed) {
                 Ok((slot, game)) => {
@@ -128,14 +149,21 @@ impl Progress {
         fit(
             &format!(
                 "{}    /    Seed {}    /    {}",
-                worldgen::active().layout,
-                g.seed,
-                self.status
+                g.map.layout, g.seed, self.status
             ),
             Rect::new(293., 63., 376., 32.),
             17,
             if self.slot.is_some() { TEAL } else { AMBER },
         );
+        if self.test_start.is_some() {
+            fit(
+                "Changes are temporary",
+                Rect::new(681., 63., 243., 32.),
+                17,
+                DIM,
+            );
+            return;
+        }
         let save = Rect::new(681., 63., 117., 32.);
         let restart = Rect::new(806., 63., 118., 32.);
         if self.writing.is_some() {
@@ -240,6 +268,22 @@ impl Progress {
 mod tests {
     use super::*;
     use settings::Autosave::*;
+
+    #[test]
+    fn playtest_revives_at_custom_start_and_never_writes_progress() {
+        let start = START - v(0., 12.);
+        let mut g = Mine::playtest(37, worldgen::shared().clone(), start).unwrap();
+        let mut progress = Progress::playtest(start);
+        g.travel(regions::Region::Caldera);
+        assert_ne!(g.pos, start);
+        g.health = 0;
+        progress.revive(&mut g);
+        assert_eq!((g.health, g.pos), (100, start));
+        g.world.tick = 14400;
+        progress.autosave(&g, TwoMinutes);
+        assert!(progress.slot.is_none() && progress.writing.is_none());
+        assert!(progress.closing(&g));
+    }
 
     #[test]
     fn autosave_uses_simulated_time_and_close_writes_latest_tick() {

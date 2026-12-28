@@ -81,7 +81,7 @@ pub(super) struct Settings {
     draft: Option<Options>,
     lab: bool,
     path: PathBuf,
-    capture: bool,
+    temporary: bool,
     failed: bool,
 }
 impl Settings {
@@ -99,8 +99,15 @@ impl Settings {
             draft: arg("--settings").then_some(live),
             lab,
             path,
-            capture: arg("--capture"),
+            temporary: arg("--capture"),
             failed: false,
+        }
+    }
+    pub fn playtest() -> Self {
+        Self {
+            temporary: true,
+            draft: None,
+            ..Self::new(false)
         }
     }
     pub fn open(&self) -> bool {
@@ -112,7 +119,7 @@ impl Settings {
         }
     }
     pub fn sync(&mut self) {
-        if self.live != self.last && !self.capture {
+        if self.live != self.last && !self.temporary {
             self.last = self.live;
             self.failed = match self.live.save(&self.path) {
                 Ok(()) => false,
