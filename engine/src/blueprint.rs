@@ -80,6 +80,8 @@ struct Body {
     pose: Pose,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prop: Option<props::Prop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script: Option<script::Instance>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -95,6 +97,11 @@ pub struct Blueprint {
 }
 
 impl Blueprint {
+    pub fn scripts(&self) -> impl Iterator<Item = &str> {
+        self.bodies
+            .iter()
+            .filter_map(|b| b.script.as_ref().map(|s| s.name.as_str()))
+    }
     pub fn size(&self) -> Cell {
         self.size
     }
@@ -179,6 +186,7 @@ impl Blueprint {
                 stone: b.stone,
                 pivot: b.pivot,
                 prop,
+                script: b.script.clone(),
             });
         }
         let indices: std::collections::HashMap<_, _> = bodies
@@ -282,6 +290,7 @@ impl Blueprint {
                 return Err("Invalid object link");
             }
             if b.cells.is_empty()
+                || b.script.as_ref().is_some_and(|s| !s.valid())
                 || b.prop.is_some_and(|p| {
                     !p.valid()
                         || p.chain().is_some_and(|c| {
@@ -361,6 +370,7 @@ impl Blueprint {
                 w.rigid.resume(piece, pose);
             } else {
                 let mut piece = Piece::new(b.cells.iter().copied().collect(), b.stone);
+                piece.script.clone_from(&b.script);
                 piece.pivot = b.pivot;
                 piece.prop = b.prop;
                 if let Some(p) = &mut piece.prop {

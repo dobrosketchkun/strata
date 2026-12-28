@@ -25,6 +25,18 @@ In Expedition, open **Field kit → Place creatures**. Choose a creature with th
 
 In Matter Lab, pick **22 · Payload range** to run three machines together. The Editor library also offers each design separately. Edit [creatures.json](assets/creatures.json) and [prefabs.json](assets/prefabs.json) through an asset pack to define new variants, attacks, props and structures. See the [authoring guide](ENTITIES.md) for examples and save compatibility. Validate with `run.bat --check-entities`.
 
+## Script a machine
+
+Open **Matter Lab → 23 · Signal works**, then **Editor → Script**. Choose a function and click a rigid body. Use **Test** to see how it responds to nearby water, collisions, timers and links. In Expedition, open **Field kit → Prefabs**, place a **Fuse crate**, then kick it and move away.
+
+The portable ZIP includes `asset-pack/behaviors.rhai`. From source, copy [the bundled functions](assets/behaviors.rhai) there. Edit the file, click **Reload** in the Script panel and try the change. Existing timers and state survive reload. See the [scripting guide](SCRIPTING.md) for the API, limits and a snow cannon example.
+
+| Try from source | Command |
+| --- | --- |
+| Open the editor with scripted parts labeled | `run.bat --scene 23 --scripts` |
+| Place scripted machines in a temporary expedition | `expedition.bat --scripts --no-save` |
+| Check script syntax, prefab references and sample inputs | `run.bat --check-scripts` |
+
 ## Creature art and animation
 
 ### Make an asset pack
@@ -107,7 +119,7 @@ cargo doc --locked -p strata-engine --no-deps --open
 
 ## Matter Lab
 
-Select one of 22 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy, Wilds and Pack and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
+Select one of 23 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy, Wilds and Pack and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
 
 Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sand and heat the resulting ore. Point at a pixel to inspect its material. **Wilds** includes blood, meat, burning oil and six new materials.
 
@@ -135,6 +147,7 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 | 20 · Light gates | Click the striped plugs with Erase to pour lava, sun dust and elixir into separate pools. Watch the light move down the chutes. |
 | 21 · Moon still | Add moon dust to water. Heat the ink with fire and watch the mist turn into glowing star salt. Try mixing the salt with oil. |
 | 22 · Payload range | Watch a falling hammer open the sluice above a spore capsule. Cut the hanging weight loose. The sun charge breaks the bridge on the right. |
+| 23 · Signal works | The water sensor starts a delayed release, the fountain changes direction and a falling hammer fires two flares. |
 
 Try `run.bat --scene 17 --paused` or `run.bat --scene 18 --paused`. Both machines use breakable timber on a free-turning axle. Chisel off a paddle or puncture a bell to change how it runs. Cut through the center of the brass hub to release it. The steam balance starts with a finite charge of vapor and uses the force of rising particles.
 

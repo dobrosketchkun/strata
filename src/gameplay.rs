@@ -8,6 +8,18 @@ use crate::{
 
 const RELEASE_SPEED: f32 = 24.;
 
+pub fn fault(w: &World) -> Option<String> {
+    w.rigid.parts.values().find_map(|b| {
+        let script = b.script.as_ref()?;
+        let msg = script.fault.as_ref()?.lines().next()?;
+        Some(format!(
+            "{} stopped   /   {}",
+            script.name,
+            msg.chars().take(48).collect::<String>()
+        ))
+    })
+}
+
 pub fn advance(w: &mut World, player: Option<(V, V)>) {
     w.advance(player);
     let mut releases = Vec::new();
@@ -20,7 +32,11 @@ pub fn advance(w: &mut World, player: Option<(V, V)>) {
                 let Some(h) = w.rigid.handle(id) else {
                     continue;
                 };
-                if let Some(target) = w.rigid.parts[&h].target {
+                let piece = &w.rigid.parts[&h];
+                if piece.script.is_some() {
+                    continue;
+                }
+                if let Some(target) = piece.target {
                     releases.push(target);
                 }
             }
@@ -29,6 +45,9 @@ pub fn advance(w: &mut World, player: Option<(V, V)>) {
     for id in releases {
         w.apply(Command::ReleaseAxle(id));
     }
+    crate::entities::catalog()
+        .scripts()
+        .step(w, player.map(|(p, _)| p));
 }
 
 #[cfg(test)]

@@ -68,6 +68,7 @@ struct Placement {
     part: String,
     at: Cell,
     release: Option<String>,
+    script: Option<String>,
     #[serde(default)]
     spin: f32,
 }
@@ -247,6 +248,10 @@ impl Plan {
                     prop.spawn(&mut world, pos)
                 }
             };
+            if let Some(name) = &p.script {
+                let instance = script::Instance::new(name)?;
+                world.rigid.parts.get_mut(&handle).unwrap().script = Some(instance);
+            }
             for &(dx, dy) in &world.rigid.parts[&handle].cells {
                 let c = (p.at.0 + dx, p.at.1 + dy);
                 if !inside(c, self.size) || !used.insert(c) {

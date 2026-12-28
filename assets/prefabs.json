@@ -2,6 +2,7 @@
   "version": 1,
   "parts": {
     "crate": {"type": "crate"},
+    "valve": {"type": "body", "shape": ["..#####..", ".#######.", "#########", "#########", "#########", "#########", "#########", ".#######.", "..#####.."], "stone": true, "axle": [4,4]},
     "keg": {"type": "keg"},
     "ball": {"type": "weight", "length": 36, "links": 2},
     "spore_pod": {"type": "capsule", "material": "Spore", "count": 110, "kick": 76, "impact": 5, "blast": 0, "armed": true},
@@ -81,6 +82,72 @@
       ],
       "parts": [
         {"id": "chain", "part": "ball", "at": [8,40]}
+      ]
+    },
+    {
+      "name": "Flood relay", "size": [108,158],
+      "blocks": [
+        {"material": "stone", "at": [0,150], "size": [108,8]},
+        {"material": "stone", "at": [0,114], "size": [5,36]},
+        {"material": "stone", "at": [103,114], "size": [5,36]},
+        {"material": "Spore", "at": [28,145], "size": [52,4]},
+        {"material": "stone", "at": [13,45], "size": [6,40]},
+        {"material": "stone", "at": [89,45], "size": [6,40]},
+        {"material": "stone", "at": [19,80], "size": [20,5]},
+        {"material": "stone", "at": [69,80], "size": [20,5]},
+        {"material": "stone", "at": [37,77], "size": [7,3]},
+        {"material": "stone", "at": [64,77], "size": [7,3]},
+        {"material": "stone", "at": [33,2], "size": [42,5]},
+        {"material": "lamp", "at": [36,7], "size": [4,4]},
+        {"material": "lamp", "at": [68,7], "size": [4,4]}
+      ],
+      "parts": [
+        {"id": "nozzle", "part": "valve", "at": [50,8], "script": "pump"},
+        {"id": "float", "part": "valve", "at": [32,67], "script": "flood_gate", "release": "door"},
+        {"id": "door", "part": "gate", "at": [40,80]}
+      ]
+    },
+    {
+      "name": "Twin fountain", "size": [94,158],
+      "blocks": [
+        {"material": "stone", "at": [0,150], "size": [94,8]},
+        {"material": "stone", "at": [0,127], "size": [5,23]},
+        {"material": "stone", "at": [89,127], "size": [5,23]},
+        {"material": "stone", "at": [26,143], "size": [42,7]},
+        {"material": "stone", "at": [34,136], "size": [26,7]},
+        {"material": "stone", "at": [40,112], "size": [14,24]},
+        {"material": "lamp", "at": [44,110], "size": [6,2]},
+        {"material": "stone", "at": [23,6], "size": [48,4]},
+        {"material": "stone", "at": [19,6], "size": [4,15]},
+        {"material": "stone", "at": [71,6], "size": [4,15]}
+      ],
+      "parts": [
+        {"id": "nozzle", "part": "valve", "at": [43,101], "script": "fountain"}
+      ]
+    },
+    {
+      "name": "Impact flare", "size": [92,158],
+      "blocks": [
+        {"material": "stone", "at": [0,150], "size": [92,8]},
+        {"material": "stone", "at": [12,141], "size": [68,9]},
+        {"material": "stone", "at": [28,126], "size": [36,15]},
+        {"material": "stone", "at": [39,102], "size": [14,24]},
+        {"material": "lamp", "at": [16,137], "size": [4,4]},
+        {"material": "lamp", "at": [72,137], "size": [4,4]},
+        {"material": "timber", "at": [8,34], "size": [25,4]},
+        {"material": "timber", "at": [59,34], "size": [25,4]},
+        {"material": "stone", "at": [5,29], "size": [4,5]},
+        {"material": "stone", "at": [83,29], "size": [4,5]}
+      ],
+      "parts": [
+        {"id": "hammer", "part": "hammer", "at": [40,51]},
+        {"id": "plate", "part": "switch", "at": [34,96], "script": "impact_flare"}
+      ]
+    },
+    {
+      "name": "Fuse crate", "size": [14,14],
+      "parts": [
+        {"id": "charge", "part": "crate", "at": [2,2], "script": "kick_fuse"}
       ]
     }
   ]

@@ -38,7 +38,16 @@ fn load(path: &Path) -> Result<Blueprint, String> {
         return Err("File exceeds 24 MB".into());
     }
     let data = fs::read(path).map_err(|e| e.to_string())?;
-    Blueprint::decode(&data)
+    let bp = Blueprint::decode(&data)?;
+    if let Some(missing) = bp
+        .scripts()
+        .find(|n| !entities::catalog().scripts().contains(n))
+    {
+        return Err(format!(
+            "Restore {missing} in behaviors.rhai to open this design"
+        ));
+    }
+    Ok(bp)
 }
 
 #[derive(Default)]
@@ -239,6 +248,7 @@ enum Mode {
     Paint,
     Axle,
     Link,
+    Script,
     Spawn,
     Stamp,
 }
@@ -250,6 +260,7 @@ pub(super) struct Editor {
     selection: Option<Area>,
     start: Option<Cell>,
     linking: Option<engine::ObjectId>,
+    script_index: usize,
     spawn: Option<Cell>,
     stamp: Option<Stamp>,
     history: VecDeque<Blueprint>,
@@ -336,6 +347,7 @@ impl Editor {
             Mode::Paint => {
                 "Draw with the selected brush. Wheel changes size. Select to capture a part.".into()
             }
+            Mode::Script => "Choose a function and click a rigid part. Assigning it restarts its timer and state.".into(),
             Mode::Link => {
                 if self.linking.is_some() {
                     "Click the pinned target. Click the switch again to disconnect.".into()
@@ -445,35 +457,79 @@ impl Editor {
             self.save(Blueprint::scene(w, self.spawn)?)?
         }
         panel(Rect::new(1009., 532., 223., 1.), LINE);
-        text("Library", 1010., 543., 20, LIGHT);
-        let count = self.library.count();
-        fit(
-            &format!("{} / {count}", self.library.index + 1),
-            Rect::new(1155., 543., 78., 20.),
-            15,
-            TEAL,
-        );
-        if self.library.choose(1008., 573., 225., m) {
-            self.message.clear();
-        }
-        if button(Rect::new(1008., 613., 110., 34.), "Place", false, m) {
-            let bp = self.library.read()?;
-            if bp.size().0 > w.size.0 || bp.size().1 > w.size.1 {
-                return Err("Part does not fit the lab".into());
+        if self.mode == Mode::Script {
+            if button(Rect::new(1083., 613., 73., 34.), "Reload", false, m) {
+                self.reload(w)?;
             }
-            self.paste(bp, None);
-        }
-        if button(Rect::new(1123., 613., 110., 34.), "Load scene", false, m) {
-            let bp = self.library.read()?;
-            if !bp.is_scene() || bp.size() != w.size {
-                return Err("Choose a saved lab scene. Use Place for parts.".into());
+            let programs = entities::catalog().scripts();
+            let names = programs.names();
+            text("Behavior", 1010., 543., 20, LIGHT);
+            fit(
+                &format!("{} / {}", self.script_index + 1, names.len() + 1),
+                Rect::new(1155., 543., 78., 20.),
+                15,
+                TEAL,
+            );
+            let count = names.len() + 1;
+            if button(Rect::new(1008., 573., 32., 32.), "<", false, m) {
+                self.script_index = (self.script_index + count - 1) % count;
+                self.message.clear();
             }
-            self.remember(w);
-            self.restore(w, bp);
-            self.message = format!("Loaded {}", self.library.name());
+            if button(Rect::new(1201., 573., 32., 32.), ">", false, m) {
+                self.script_index = (self.script_index + 1) % count;
+                self.message.clear();
+            }
+            fit(
+                names
+                    .get(self.script_index)
+                    .map_or("Detach", String::as_str),
+                Rect::new(1041., 573., 159., 32.),
+                16,
+                TEAL,
+            );
+            if button(
+                Rect::new(1008., 613., 70., 34.),
+                "Detach",
+                self.script_index == names.len(),
+                m,
+            ) {
+                self.script_index = names.len();
+                self.message = "Click a part to remove its behavior.".into();
+            }
+            if button(Rect::new(1161., 613., 72., 34.), "Library", false, m) {
+                self.mode(Mode::Select);
+            }
+        } else {
+            text("Library", 1010., 543., 20, LIGHT);
+            let count = self.library.count();
+            fit(
+                &format!("{} / {count}", self.library.index + 1),
+                Rect::new(1155., 543., 78., 20.),
+                15,
+                TEAL,
+            );
+            if self.library.choose(1008., 573., 225., m) {
+                self.message.clear();
+            }
+            if button(Rect::new(1008., 613., 110., 34.), "Place", false, m) {
+                let bp = self.library.read()?;
+                if bp.size().0 > w.size.0 || bp.size().1 > w.size.1 {
+                    return Err("Part does not fit the lab".into());
+                }
+                self.paste(bp, None);
+            }
+            if button(Rect::new(1123., 613., 110., 34.), "Load scene", false, m) {
+                let bp = self.library.read()?;
+                if !bp.is_scene() || bp.size() != w.size {
+                    return Err("Choose a saved lab scene. Use Place for parts.".into());
+                }
+                self.remember(w);
+                self.restore(w, bp);
+                self.message = format!("Loaded {}", self.library.name());
+            }
         }
         if button(
-            Rect::new(1008., 655., 110., 35.),
+            Rect::new(1008., 655., 60., 35.),
             "Link",
             self.mode == Mode::Link,
             m,
@@ -481,7 +537,15 @@ impl Editor {
             self.mode(Mode::Link);
             self.selection = None;
         }
-        if button(Rect::new(1123., 655., 110., 35.), "New scene", false, m) {
+        if button(
+            Rect::new(1073., 655., 68., 35.),
+            "Script",
+            self.mode == Mode::Script,
+            m,
+        ) {
+            self.scripts();
+        }
+        if button(Rect::new(1146., 655., 87., 35.), "New scene", false, m) {
             self.remember(w);
             *w = scene(4);
             self.mode(Mode::Select);
@@ -489,6 +553,58 @@ impl Editor {
             self.selection = None;
         }
         Ok(())
+    }
+    pub fn scripts(&mut self) {
+        self.mode(Mode::Script);
+        self.selection = None;
+    }
+    fn reload(&mut self, w: &mut world::World) -> Result<(), String> {
+        let path = pack_dir().join("behaviors.rhai");
+        let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let pack = entities::catalog();
+        let current = pack.scripts().names().get(self.script_index).cloned();
+        let live = w
+            .rigid
+            .parts
+            .values()
+            .filter_map(|b| b.script.as_ref().map(|s| s.name.as_str()));
+        pack.reload(
+            &source,
+            live.chain(self.history.iter().flat_map(Blueprint::scripts)),
+        )?;
+        let programs = pack.scripts();
+        self.script_index = programs
+            .names()
+            .iter()
+            .position(|n| Some(n) == current.as_ref())
+            .unwrap_or(0);
+        for b in w.rigid.parts.values_mut() {
+            if let Some(s) = &mut b.script {
+                s.fault = None;
+            }
+        }
+        self.message = format!(
+            "Reloaded {} functions. Existing timers and state kept.",
+            programs.names().len()
+        );
+        Ok(())
+    }
+    fn assign(&mut self, w: &mut world::World, p: V) -> Result<String, String> {
+        let (&h, _) = w
+            .rigid
+            .parts
+            .iter()
+            .find(|(h, b)| w.rigid.contains(**h, b, p))
+            .ok_or("Click a rigid body or prop")?;
+        let programs = entities::catalog().scripts();
+        let name = programs.names().get(self.script_index);
+        let script = name.map(|n| engine::script::Instance::new(n)).transpose()?;
+        self.remember(w);
+        w.rigid.parts.get_mut(&h).unwrap().script = script;
+        Ok(name.map_or_else(
+            || "Behavior removed".into(),
+            |n| format!("Assigned {n}. Click Test to run it."),
+        ))
     }
     fn link(&mut self, w: &mut world::World, p: V) -> Result<&'static str, &'static str> {
         let hit = w
@@ -544,6 +660,7 @@ impl Editor {
                 self.selection = Some(Area::between(c, c))
             }
             Mode::Paint => {}
+            Mode::Script => self.message = self.assign(w, center(c)).unwrap_or_else(|s| s),
             Mode::Link => self.message = self.link(w, center(c)).unwrap_or_else(|e| e).into(),
             Mode::Axle => {
                 if w.rigid.occupied(center(c)) {
@@ -586,6 +703,24 @@ impl Editor {
         }
     }
     pub fn draw(&self, w: &world::World, p: V, origin: V) {
+        if self.mode == Mode::Script {
+            for (&h, b) in &w.rigid.parts {
+                if let Some(s) = &b.script {
+                    let at = origin + w.rigid.pose(h).pos * 3.;
+                    let tint = if s.fault.is_some() { AMBER } else { TEAL };
+                    draw_circle_lines(at.x, at.y, 16., 2., color(tint));
+                    let width = (s.name.len() as f32 * 8. + 16.).min(300.);
+                    let r = Rect::new(
+                        (at.x - width / 2.).clamp(origin.x, origin.x + 960. - width),
+                        (at.y - 43.).max(origin.y),
+                        width,
+                        22.,
+                    );
+                    panel(r, DARK);
+                    fit(&s.name, r, 14, tint);
+                }
+            }
+        }
         if let Some(s) = self.linking.and_then(|id| w.pose(id)) {
             let a = origin + s.pos * 3.;
             draw_circle_lines(a.x, a.y, 15., 2., color(AMBER));
@@ -683,6 +818,13 @@ impl Field {
         }
         self.library.refresh(None);
         self.library.index = self.library.files.len() + SAMPLES.len();
+        if arg("--scripts") {
+            self.library.index += entities::catalog()
+                .prefabs
+                .iter()
+                .position(|p| p.blueprint.scripts().next().is_some())
+                .unwrap_or(0);
+        }
         self.load();
         if g.zoom != Zoom::Wide {
             g.zoom = Zoom::Wide;
@@ -788,6 +930,31 @@ mod tests {
     use super::*;
     use crate::{engine::fluid::LIMIT, mine::HOME, world::Tool};
 
+    #[test]
+    fn script_tool_attaches_detaches_and_preserves_history() {
+        let mut w = scene(4);
+        let p = v(50., 50.);
+        engine::props::Prop::Crate.spawn(&mut w, p);
+        let mut ed = Editor::default();
+        ed.scripts();
+        let programs = entities::catalog().scripts();
+        let names = programs.names();
+        assert!(ed.assign(&mut w, V::ZERO).is_err());
+        ed.assign(&mut w, p).unwrap();
+        let name = |w: &world::World| {
+            w.rigid
+                .parts
+                .values()
+                .find_map(|b| b.script.as_ref().map(|s| s.name.clone()))
+        };
+        assert_eq!(name(&w).as_ref(), names.first());
+        ed.script_index = names.len();
+        ed.assign(&mut w, p).unwrap();
+        assert_eq!(name(&w), None);
+        let before = ed.history.pop_back().unwrap();
+        ed.restore(&mut w, before);
+        assert_eq!(name(&w).as_ref(), names.first());
+    }
     #[test]
     fn preview_returns_to_exact_design() {
         let mut w = scene(17);

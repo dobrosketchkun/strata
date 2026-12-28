@@ -80,6 +80,14 @@ The [entity catalog](src/entities.rs) resolves creatures, regional spawn lists a
 - `world.apply(Command::ReleaseAxle(id))`, `Command::Impulse` and `Command::Remove` return false if the object is unavailable. The switch rule requires a surviving switch and an active, pinned target. Hits on an unloaded connection are not replayed later.
 - `Piece::target` holds one optional reference. Version 1 JSON stores it as a zero-based index in the local body list, only when both ends were captured. Existing files with no links remain valid. Moves keep identity. Copies, scene loads, undo and test runs instantiate fresh IDs. Stopping a playtest restores the original world.
 
+## Scripted parts
+
+The headless [script module](engine/src/script.rs) compiles a Rhai function library. Attach a `script::Instance` to a `Piece`, call `World::advance` and then call `Program::step(&mut world, player_center)` once per tick. The desktop host already performs both calls. It handles ordinary impact switches first, leaving scripted links to their functions.
+
+Each function receives a snapshot of one body and its surroundings. The engine collects actions from successful calls, then delivers them in object ID order. The instance keeps its own age, state, countdown and kick flag. Suspending the piece freezes these fields. Fracture retires the script with its owner. Workshop copies receive independent state. A checkpoint stores function names and state, never executable code.
+
+The Lab compiles and checks a replacement library before swapping it in. Reload checks names required by prefabs, the active design and undo history. See the [scripting guide](SCRIPTING.md) for examples, runtime limits and error handling.
+
 ## Expedition saves
 
 [Checkpoint storage](src/mine/save.rs) belongs to the Expedition host. Format 1 begins with `STRATA` and a little-endian version. Each subsequent block has a byte count and CRC32. A compressed JSON manifest lists dormant chunk coordinates, the active window origin, the miner, wildlife, rigid geometry, poses, attachments, timers, heat and random generator state. The active terrain and particles follow in solver order, then one compressed page per dormant chunk.
@@ -192,14 +200,13 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 6 | **Background checkpoints.** Expedition supports timed saves and preserves heat in dormant chunks. | Revisit and edit a chunk while saving. Confirm that the earlier checkpoint still has the original material and heat. Close during another save and restore the latest state. |
 | 7 | **Material packs.** Physics, contact reactions and thermal transitions can be edited in JSON. | Add a grain and a reaction, try them in both previews, then reorder the pack and recover the material in a saved dormant chunk. |
 | 8 | **Creatures and prefabs.** Edit attacks, regional populations, destructible parts, switches and prop payloads in JSON. | Place two copies of a machine, release one and check that the other stays pinned. Reload an expedition containing a custom creature and an armed charge. |
+| 9 | **Scripted machines.** Attach Rhai functions to rigid bodies in the Workshop or a prefab. | Edit a fountain without restarting, reject a bad reload, then save and resume a kicked fuse in an unloaded chunk. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
-
-An entity-component system or a scripting language can wait until there is a concrete need. The existing impact switch demonstrates how to connect machines with ordinary Rust game code.
 
 ## Limits today
 
 - Distant chunks freeze. Snapshot cost grows with the number of explored chunks and frozen objects. Saving and verifying still processes the entire archive. A large run can take longer to close.
 - A world has a 60,000-particle budget. Sustained overload can slow simulated time. Seeds control generation but do not guarantee bit-for-bit replay.
 - Steam rises, collides and condenses. A closed pressure vessel would require a gas pressure and heat model.
-- Most experiment layouts are Rust functions. Payload range assembles the active JSON prefabs in file order. Expedition saves placed copies as part of the world.
+- Most experiment layouts are Rust functions. Payload range and Signal works assemble ordinary and scripted prefabs respectively in file order. Creature steering and attack execution remain in Rust.

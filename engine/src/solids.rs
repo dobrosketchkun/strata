@@ -143,6 +143,7 @@ pub struct Piece {
     /// Optional object reference. The host decides what this connection does.
     pub target: Option<ObjectId>,
     pub prop: Option<props::Prop>,
+    pub script: Option<script::Instance>,
     /// Material cell fastened to the background by a free-turning axle.
     pub pivot: Option<Cell>,
     pub cells: Cells,
@@ -171,6 +172,7 @@ impl Piece {
             id: ObjectId::fresh(),
             target: None,
             prop: None,
+            script: None,
             pivot: None,
             cells,
             stone,
@@ -444,6 +446,9 @@ impl Rigid {
     }
     pub fn kick(&mut self, h: Handle, dir: V, contact: V) {
         let piece = self.parts.get_mut(&h).unwrap();
+        if let Some(script) = &mut piece.script {
+            script.kicked = true;
+        }
         let mut snap = false;
         let speed = match &mut piece.prop {
             Some(props::Prop::Capsule(c)) => {

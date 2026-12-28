@@ -11,3 +11,4 @@ rayon = "1.11"
 fastrand = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rhai = { version = "1.23", features = ["sync", "no_module", "no_closure", "only_i64"] }

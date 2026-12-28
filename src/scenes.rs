@@ -145,7 +145,7 @@ pub fn initial_tool(n: usize) -> usize {
     }
     EXPERIMENTS[n - 1].1
 }
-pub const EXPERIMENTS: [(&str, usize, &str); 22] = [
+pub const EXPERIMENTS: [(&str, usize, &str); 23] = [
     (
         "Breakwater",
         6,
@@ -252,6 +252,7 @@ pub const EXPERIMENTS: [(&str, usize, &str); 22] = [
         "Add moon dust to the water on the left. Heat the purple ink with fire to grow star salt.",
     ),
     ("Payload range",6,"Watch the press on the left. Blast the chain above the weight or break the bridge supports."),
+    ("Signal works",0,"Watch the water trip the gate, the fountain change direction and the hammer light the flares."),
 ];
 pub const PARAMS: [(&str, f32, f32); 6] = [
     ("Gravity", 0., 200.),
@@ -647,9 +648,12 @@ pub fn scene(n: usize) -> World {
                 w.fill(225, 151, 62, 10, salt);
             }
         }
-        22 => {
+        22 | 23 => {
             let mut x = 0;
             for p in &entities::catalog().prefabs {
+                if (n == 23) != p.blueprint.scripts().next().is_some() {
+                    continue;
+                }
                 let (width, height) = p.blueprint.size();
                 if x == 0 && width <= 316 {
                     x = 4;

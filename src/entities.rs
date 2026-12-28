@@ -1,5 +1,6 @@
 //! Authored gameplay data. Skin determines sprite, collider and tissue family.
 //! Creature IDs survive file reordering. Prefabs are baked into independent blueprints.
+use crate::engine::script::Program;
 use crate::{
     engine::{materials, prefab},
     fluid::Kind,
@@ -7,10 +8,12 @@ use crate::{
     regions::Region,
 };
 use serde::{Deserialize, Deserializer};
+use std::sync::{RwLock, RwLockReadGuard};
 use std::{collections::HashMap, fs, path::Path, sync::OnceLock};
 
 const CREATURES: &str = include_str!("../assets/creatures.json");
 const PLANS: &str = include_str!("../assets/prefabs.json");
+const SCRIPTS: &str = include_str!("../assets/behaviors.rhai");
 static ACTIVE: OnceLock<Catalog> = OnceLock::new();
 
 fn material<'de, D: Deserializer<'de>>(input: D) -> Result<Kind, D::Error> {
@@ -145,6 +148,7 @@ struct File {
     regions: HashMap<String, Vec<String>>,
 }
 pub struct Catalog {
+    scripts: RwLock<Program>,
     pub creatures: Vec<Creature>,
     pub prefabs: Vec<prefab::Prefab>,
     ids: HashMap<String, usize>,
@@ -153,7 +157,43 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn scripts(&self) -> RwLockReadGuard<'_, Program> {
+        self.scripts.read().expect("script library")
+    }
+
+    fn compile_scripts<'a>(
+        source: &str,
+        required: impl Iterator<Item = &'a str>,
+    ) -> Result<Program, String> {
+        let scripts = Program::compile(source.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("behaviors.rhai: {e}"))?;
+        for name in required {
+            if !scripts.contains(name) {
+                return Err(format!("Missing function {name} in behaviors.rhai"));
+            }
+        }
+        Ok(scripts)
+    }
+
+    pub fn reload<'a>(
+        &'a self,
+        source: &str,
+        live: impl Iterator<Item = &'a str>,
+    ) -> Result<(), String> {
+        let needed = self
+            .prefabs
+            .iter()
+            .flat_map(|p| p.blueprint.scripts())
+            .chain(live);
+        let next = Self::compile_scripts(source, needed)?;
+        next.check()?;
+        *self.scripts.write().expect("script library") = next;
+        Ok(())
+    }
     pub fn parse(actors: &str, plans: &str) -> Result<Self, String> {
+        Self::with_scripts(actors, plans, SCRIPTS)
+    }
+    pub fn with_scripts(actors: &str, plans: &str, source: &str) -> Result<Self, String> {
         let File {
             version,
             mut creatures,
@@ -200,7 +240,10 @@ impl Catalog {
             return Err("Unknown region".into());
         }
         let prefabs = prefab::compile(plans).map_err(|e| format!("prefabs.json: {e}"))?;
+        let scripts =
+            Self::compile_scripts(source, prefabs.iter().flat_map(|p| p.blueprint.scripts()))?;
         Ok(Self {
+            scripts: RwLock::new(scripts),
             creatures,
             prefabs,
             ids,
@@ -231,9 +274,11 @@ pub fn load(root: &Path) -> Result<(), String> {
     };
     let actors = read("creatures.json", CREATURES)?;
     let plans = read("prefabs.json", PLANS)?;
-    let pack = Catalog::parse(
+    let source = read("behaviors.rhai", SCRIPTS)?;
+    let pack = Catalog::with_scripts(
         actors.trim_start_matches('\u{feff}'),
         plans.trim_start_matches('\u{feff}'),
+        source.trim_start_matches('\u{feff}'),
     )?;
     ACTIVE
         .set(pack)
@@ -341,6 +386,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn scripted_machines_respond_to_water_and_impact() {
+        let mut w = scenes::scene(23);
+        let gate = w.rigid.parts.values().find_map(|b| b.target).unwrap();
+        checks::run(&mut w, 65);
+        assert!(w.rigid.parts[&w.rigid.handle(gate).unwrap()]
+            .pivot
+            .is_some());
+        assert!(w.p.iter().any(|p| p.kind == Kind::Fire));
+        assert!(w.p.iter().any(|p| p.kind == Kind::Glow));
+        assert!(w.p.iter().any(|p| p.kind == Kind::Float));
+        assert!(!w.p.iter().any(|p| p.kind == Kind::Water && p.p.y > 110.));
+        checks::run(&mut w, 160);
+        assert!(crate::gameplay::fault(&w).is_none());
+        assert!(w
+            .rigid
+            .parts
+            .values()
+            .filter_map(|b| b.script.as_ref())
+            .any(|s| s.name == "flood_gate" && s.state == 2));
+        assert!(w.p.iter().any(|p| p.kind == Kind::Gel));
+    }
+    #[test]
+    fn missing_prefab_handlers_are_rejected() {
+        assert!(Catalog::with_scripts(CREATURES, PLANS, "fn unrelated() {}").is_err());
+        assert!(Catalog::with_scripts(CREATURES, PLANS, "fn broken(").is_err());
+        catalog().scripts().check().unwrap();
+    }
+    #[test]
+    fn reload_is_atomic_and_preserves_live_state() {
+        let pack = Catalog::parse(CREATURES, PLANS).unwrap();
+        let mut w = World::new((80, 80), 37);
+        let h = Prop::Crate.spawn(&mut w, v(40., 40.));
+        let instance = crate::engine::script::Instance::new("counter").unwrap();
+        w.rigid.parts.get_mut(&h).unwrap().script = Some(instance);
+        let change = |body: &str| {
+            pack.reload(
+                &format!("{SCRIPTS}\nfn counter(){{{body}}}"),
+                ["counter"].into_iter(),
+            )
+        };
+        change("this.state += 2;").unwrap();
+        pack.scripts().step(&mut w, None);
+        assert!(change("this.remove(); this.blast(200);").is_err());
+        assert!(pack.reload(SCRIPTS, ["counter"].into_iter()).is_err());
+        pack.scripts().step(&mut w, None);
+        change("this.state *= 3;").unwrap();
+        pack.scripts().step(&mut w, None);
+        let s = w.rigid.parts[&h].script.as_ref().unwrap();
+        assert_eq!((s.age, s.state), (3, 12));
+    }
     #[test]
     fn payload_range_releases_gate_and_mixes_spores() {
         let mut w = scenes::scene(22);

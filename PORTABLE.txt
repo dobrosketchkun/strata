@@ -44,6 +44,12 @@ Edit asset-pack/prefabs.json for props and machines. Restart to reload.
 Keep the original IDs and skins for saved creatures. See ENTITIES.md for
 examples, limits and how to validate an edit.
 
+SCRIPTING
+Try experiment 23, Signal works. Click Editor, then Script. Pick a
+function and click a rigid part to attach it. Edit asset-pack/behaviors.rhai
+and click Reload. Test runs a copy. See SCRIPTING.md for a snow cannon
+example. In Expedition, place a Fuse crate from Field kit, then kick it.
+
 PORTABLE FILES
 Settings, saves and Workshop designs live beside the executables in
 settings, saves and workshop. Keep these folders when upgrading. To bring

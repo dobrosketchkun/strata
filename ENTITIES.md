@@ -81,7 +81,9 @@ Positions are top-left cell coordinates relative to the design. Right and down i
 - A `weight` occupies 9 × 9. Set `links` to 1–3 for the number of kicks to sever it. Place solid terrain directly above its center, `length` cells above its top edge. Include the anchor when copying a chain.
 - A `body` uses a rectangular `shape` array of equal-length rows. Use `#` for occupied cells and `.` for holes. Connect all cells along edges. Set `stone` to true for stone or omit it for timber. An optional `axle` must be on an occupied cell in shape coordinates. A placement can give a body initial `spin` from −30 to 30 radians per second.
 
-For an impact switch, see **Bloom press**. Each placed part has its own local `id`. The plate's `"release": "hatch"` names another placement with an axle. A collision at 24 cells per second or faster releases the hatch. Copies receive independent links. New trigger rules require host code.
+For an impact switch, see **Bloom press**. Each placed part has its own local `id`. The plate's `"release": "hatch"` names another placement with an axle. A collision at 24 cells per second or faster releases the hatch. Copies receive independent links.
+
+Add `"script": "flood_gate"` to a switch placement to let a Rhai function control the release. A scripted source owns its link. Experiment 22 shows ordinary designs and experiment 23 shows scripted ones. See [SCRIPTING.md](SCRIPTING.md) for inputs, actions and live editing in the Lab.
 
 ## Existing worlds
 

@@ -20,6 +20,7 @@ pub mod materials;
 pub mod prefab;
 pub mod profile;
 pub mod props;
+pub mod script;
 pub mod solids;
 pub mod world;
 pub use fluid::Kind;

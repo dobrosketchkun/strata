@@ -49,6 +49,8 @@ struct Body {
     cells: Vec<Cell>,
     stone: bool,
     prop: Option<Prop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script: Option<engine::script::Instance>,
     pivot: Option<Cell>,
     target: Option<usize>,
 }
@@ -109,6 +111,7 @@ impl State {
                 cells: b.cells.iter().copied().collect(),
                 stone: b.stone,
                 prop: b.prop,
+                script: b.script.clone(),
                 pivot: b.pivot,
                 target: b.target.and_then(|id| ids.get(&id).copied()),
             })
@@ -215,6 +218,7 @@ impl State {
                 || b.pivot.is_some_and(|c| !b.cells.contains(&c))
                 || b.target.is_some_and(|j| j == i || j >= self.bodies.len())
                 || b.prop.is_some_and(|p| !p.valid())
+                || b.script.as_ref().is_some_and(|s| !s.valid())
                 || b.prop.and_then(Prop::chain).is_some_and(|c| {
                     !near(c.anchor)
                         || !(1..=3).contains(&c.links)
@@ -280,6 +284,7 @@ impl State {
             }
             let mut piece = Piece::new(cells, b.stone);
             piece.prop = b.prop;
+            piece.script = b.script;
             piece.pivot = b.pivot;
             parts.push((piece, b.pose, b.frozen, b.target));
         }
@@ -408,6 +413,20 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
             invalid(&e.to_string())
         }
     })?;
+    if let Some(script) = state
+        .bodies
+        .iter()
+        .filter_map(|b| b.script.as_ref())
+        .find(|s| !crate::entities::catalog().scripts().contains(&s.name))
+    {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            format!(
+                "Restore the {} function in behaviors.rhai for this expedition.",
+                script.name
+            ),
+        ));
+    }
     if !state.wildlife.known_creatures() {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
@@ -643,6 +662,56 @@ mod tests {
         assert_eq!((g.world.tick, g.cooldown, g.grace), (21, 7, 18));
     }
 
+    #[test]
+    fn kicked_fuse_freezes_during_travel_and_resumes_after_restart() {
+        let mut g = Mine::new(37);
+        let at = v(131., 91.);
+        let h = *g
+            .world
+            .rigid
+            .parts
+            .keys()
+            .find(|&&h| g.world.rigid.pose(h).pos.distance(at - g.origin) < 1.)
+            .unwrap();
+        g.world.rigid.parts.get_mut(&h).unwrap().script =
+            Some(engine::script::Instance::new("kick_fuse").unwrap());
+        assert!(g.kick(at));
+        for _ in 0..11 {
+            g.advance(Input::default());
+        }
+        g.travel(Region::Caldera);
+        for _ in 0..10 {
+            g.advance(Input::default());
+        }
+        let mut bytes = Vec::new();
+        write_archive(&g, &mut bytes).unwrap();
+        let mut restored = read_archive(&bytes[..], 37).unwrap();
+        restored.home();
+        let script = restored
+            .world
+            .rigid
+            .parts
+            .values()
+            .find_map(|p| p.script.as_ref())
+            .unwrap();
+        assert_eq!((script.age, script.state, script.timer), (11, 1, 80));
+        for _ in 0..79 {
+            restored.advance(Input::default());
+        }
+        assert!(restored.world.blasts.is_empty());
+        restored.advance(Input::default());
+        assert!(restored.world.blasts.iter().any(|(_, r, _)| *r == 14.));
+        let s = g
+            .frozen
+            .values_mut()
+            .flatten()
+            .find_map(|(p, _)| p.script.as_mut())
+            .unwrap();
+        s.name = "missing".into();
+        bytes.clear();
+        write_archive(&g, &mut bytes).unwrap();
+        assert!(matches!(read_archive(&bytes[..],37),Err(e) if e.kind()==ErrorKind::Unsupported));
+    }
     #[test]
     fn a_falling_stone_still_triggers_the_gate_after_a_restart() {
         let mut g = Mine::new(37);

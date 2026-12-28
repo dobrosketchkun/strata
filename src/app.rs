@@ -17,11 +17,13 @@ mod ui;
 use ui::*;
 static PACK_WARNING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-fn load_materials() -> Result<(), String> {
-    let path = std::env::var_os("STRATA_ASSETS")
+fn pack_dir() -> std::path::PathBuf {
+    std::env::var_os("STRATA_ASSETS")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| "asset-pack".into())
-        .join("materials.json");
+}
+fn load_materials() -> Result<(), String> {
+    let path = pack_dir().join("materials.json");
     match std::fs::read_to_string(&path) {
         Ok(data) => engine::materials::install(data.trim_start_matches('\u{feff}')),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -52,7 +54,7 @@ pub fn init() {
     }
     if let Err(e) = load_materials() {
         eprintln!("Invalid materials.json: {e}");
-        if arg("--check-materials") || arg("--check-entities") {
+        if arg("--check-materials") || arg("--check-entities") || arg("--check-scripts") {
             std::process::exit(1);
         }
         let _ = PACK_WARNING.set(format!(
@@ -72,12 +74,9 @@ pub fn init() {
         }
         std::process::exit(0);
     }
-    let root = std::env::var_os("STRATA_ASSETS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| "asset-pack".into());
-    if let Err(e) = entities::load(&root) {
+    if let Err(e) = entities::load(&pack_dir()) {
         eprintln!("Invalid entity pack: {e}");
-        if arg("--check-entities") {
+        if arg("--check-entities") || arg("--check-scripts") {
             std::process::exit(1);
         }
         let _ = PACK_WARNING.set(format!(
@@ -86,7 +85,12 @@ pub fn init() {
         ));
     }
     let pack = entities::catalog();
-    if arg("--check-entities") {
+    if arg("--check-entities") || arg("--check-scripts") {
+        if let Err(e) = pack.scripts().check() {
+            eprintln!("behaviors.rhai: {e}");
+            std::process::exit(1);
+        }
+        println!("Scripts   {}", pack.scripts().names().join(", "));
         println!(
             "{} creatures, {} prefabs",
             pack.creatures.len(),
@@ -129,8 +133,11 @@ pub async fn sandbox() {
     let mut editor = editor::Editor::default();
     let mut log = log::Log::default();
     log.open = arg("--events");
-    if arg("--editor") {
+    if arg("--editor") || arg("--scripts") {
         editor.toggle();
+        if arg("--scripts") {
+            editor.scripts();
+        }
         paused = true
     }
     let mut radius = settings.live.brush as f32;
@@ -436,8 +443,10 @@ pub async fn sandbox() {
             editor.input(&mut w, pointer)
         }
         frame(Rect::new(20., 720., 960., 38.));
-        if let Some(message) = PACK_WARNING.get() {
+        if let Some(message) = PACK_WARNING.get().filter(|_| !editor.open) {
             fit(message, Rect::new(29., 722., 935., 34.), 16, AMBER);
+        } else if let Some(fault) = gameplay::fault(&w).filter(|_| !editor.open) {
+            fit(&fault, Rect::new(29., 722., 935., 34.), 16, AMBER);
         } else if w.overflow {
             text("Particle limit reached", 34., 729., 17, AMBER);
         } else {
@@ -710,7 +719,7 @@ pub async fn expedition(seed: u32) {
     let mut timber_stroke = false;
     let mut field = editor::Field::default();
     let mut prior_zoom = g.zoom;
-    if arg("--prefabs") || arg("--creatures") {
+    if arg("--prefabs") || arg("--creatures") || arg("--scripts") {
         field.start(&mut g, &mut canvas, &mut texture, arg("--creatures"));
     }
     let mut target = g.pos + v(40., 0.);
@@ -1037,9 +1046,12 @@ pub async fn expedition(seed: u32) {
             tool_name(tool)
         );
         let pause_hint;
+        let script_fault = gameplay::fault(&g.world);
         fit(
             if PACK_WARNING.get().is_some() {
                 "Pack error   /   Bundled defaults in use"
+            } else if let Some(message) = &script_fault {
+                message
             } else if kit {
                 "Field kit open"
             } else if paused {
