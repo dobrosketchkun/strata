@@ -1,12 +1,8 @@
 //! Preserve source fields (including optional audio metadata) and compile edits
 //! through the same validators as the game before exposing a new revision.
 use super::*;
-use std::{
-    fs,
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
-use tempfile::NamedTempFile;
+use crate::app::pack_files::{read, staged};
+use std::{fs, path::PathBuf};
 
 const FILES: [&str; 6] = [
     "creatures.json",
@@ -24,20 +20,6 @@ const DEFAULTS: [&str; 6] = [
     crate::powers::BOOK,
     crate::powers::SOURCE,
 ];
-
-fn read(path: &Path) -> Result<Option<String>, String> {
-    match fs::read_to_string(path) {
-        Ok(s) => Ok(Some(s)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{} / {e}", path.display())),
-    }
-}
-fn staged(root: &Path, data: &str) -> io::Result<NamedTempFile> {
-    let mut tmp = NamedTempFile::new_in(root)?;
-    tmp.write_all(data.as_bytes())?;
-    tmp.as_file().sync_all()?;
-    Ok(tmp)
-}
 
 struct Revision {
     file: usize,

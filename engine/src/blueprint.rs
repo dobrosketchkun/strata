@@ -96,6 +96,23 @@ pub struct Blueprint {
     spawn: Option<Cell>,
 }
 
+// Particle serialization resolves slots through the startup registry. A draft
+// can add or reorder slots, so check them before crossing that boundary.
+fn check_materials(w: &World, particles: &[Particle]) -> Result<(), &'static str> {
+    let active = materials::registry();
+    let local = w.materials();
+    if !std::ptr::eq(active, local) {
+        for p in particles {
+            let slot = p.kind as usize;
+            let a = active.materials().get(slot);
+            let b = local.materials().get(slot);
+            if !matches!((a, b), (Some(a), Some(b)) if a.id == b.id && a.phase == b.phase) {
+                return Err("Blueprint material differs from the startup pack");
+            }
+        }
+    }
+    Ok(())
+}
 impl Blueprint {
     pub fn scripts(&self) -> impl Iterator<Item = &str> {
         self.bodies
@@ -146,7 +163,7 @@ impl Blueprint {
                 terrain.push(((x, y), t));
             }
         }
-        let particles =
+        let particles: Vec<_> =
             w.p.iter()
                 .copied()
                 .filter(|q| area.contains(q.p))
@@ -155,6 +172,7 @@ impl Blueprint {
                     q
                 })
                 .collect();
+        check_materials(w, &particles)?;
         let mut bodies = vec![];
         for (&h, b) in &w.rigid.parts {
             let mut pose = w.rigid.pose(h);
@@ -395,6 +413,7 @@ impl Blueprint {
         at: Cell,
         source: Option<Area>,
     ) -> Result<(), &'static str> {
+        check_materials(w, &self.particles)?;
         let dst = Area {
             origin: at,
             size: self.size,

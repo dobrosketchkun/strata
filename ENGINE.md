@@ -40,7 +40,9 @@ strata-engine = { path = "../engine" }
 
 ## Material registry
 
-The [headless registry](engine/src/materials.rs) parses [materials.json](engine/materials.json). A host can validate a candidate with `Registry::parse`. Call `materials::install` once at startup before using any materials. Without an explicit installation the first lookup selects the bundled file. A process uses one immutable registry shared by all worlds and workers.
+The [headless registry](engine/src/materials.rs) parses [materials.json](engine/materials.json). A host can validate a candidate with `Registry::parse`. Call `materials::install` once at startup before using any materials. Without an explicit installation the first lookup selects the bundled file. Ordinary worlds share that immutable registry.
+
+For an isolated physics preview, pass `Arc::new(Registry::parse(json)?)` as the last argument to `World::with_materials(size, seed, options, pack)`. Resolve IDs and inspect properties with `world.materials()`. Use `world.add` or `world.fill` to initialize particles with that registry. Each world keeps its definitions through spawning, reactions, thermal changes and decay. The [material editor](MATERIALS.md) rebuilds its disposable world after each accepted edit. Standalone `Kind` helpers, scripts and save formats still use the startup registry.
 
 ```rust
 use strata_engine::{materials, World};
@@ -210,6 +212,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 12 | **Visual world editor.** [Preview and edit world packs](WORLDGEN.md#visual-editor) in a separate window. | Duplicate a biome, paint a tank, place an encounter and reopen the pack. Verify that an obstructed landing or external file edit prevents replacement. |
 | 13 | **World playtesting.** [Run a draft](WORLDGEN.md#playtest-a-draft) through Expedition in the editor. Each mine shares an immutable map with its generator, renderer and script bindings. | Blast a tank, step the simulation, travel and reset. Return to the same draft and undo the last edit. Check that saves and preferences are unchanged. |
 | 14 | **Entity editor.** [Author creatures, animations and props](ENTITIES.md#visual-editor) against a draft catalog. | Test an unsaved volley, change a frame, kick a custom capsule and reload the saved pack. |
+| 15 | **Material editor.** [Create substances and contact rules](MATERIALS.md) using the live mixing chamber. | Change a product, mix an unsaved material, verify decay, then save and reopen the pack. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 

@@ -60,7 +60,14 @@ impl Canvas {
             lighting: true,
         }
     }
-    pub fn inspect(&self, (x, y): Cell) -> (&'static str, u32) {
+    pub fn inspect(&self, cell: Cell) -> (&'static str, u32) {
+        self.inspect_with(cell, engine::materials::registry())
+    }
+    pub fn inspect_with<'a>(
+        &self,
+        (x, y): Cell,
+        pack: &'a engine::materials::Registry,
+    ) -> (&'a str, u32) {
         let i = (x + self.w * y) as usize;
         let name = match self.ids[i] {
             0 => "Air",
@@ -89,7 +96,7 @@ impl Canvas {
             49 => "Capsule",
             50 => "Armed capsule",
             128..=191 => &entities::catalog().creatures[(self.ids[i] - 128) as usize].name,
-            id => &engine::materials::registry().materials()[(id - PARTICLE_ID) as usize].name,
+            id => &pack.materials()[(id - PARTICLE_ID) as usize].name,
         };
         (name, self.rgb[i])
     }
@@ -397,7 +404,7 @@ impl Canvas {
                 }
             }
         }
-        let materials = engine::materials::registry().materials();
+        let materials = w.materials().materials();
         let water = materials[Water as usize].color;
         for q in &w.p {
             if q.kind == Water {
@@ -451,6 +458,9 @@ impl Canvas {
                 let mut c = match (m, q.tag) {
                     (Sand, 1) => 0xc07a43,
                     (Sand, 2) => 0x84767a,
+                    (Blood | Meat, 0) if materials[m as usize].color != COLORS[m as usize] => {
+                        materials[m as usize].color
+                    }
                     (Blood, species) => monsters::TISSUE_COLORS[species as usize].0,
                     (Meat, species) => blend(
                         monsters::TISSUE_COLORS[species as usize].1,

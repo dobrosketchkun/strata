@@ -7,6 +7,10 @@ use crate::{
 };
 use macroquad::prelude::*;
 mod atlas;
+mod mixer;
+pub use mixer::run as material_editor;
+mod inspector;
+mod pack_files;
 mod studio;
 pub use studio::run as entity_editor;
 mod editor;

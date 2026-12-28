@@ -61,12 +61,12 @@ impl LightMap {
         width: usize,
         tick: usize,
         biome: Option<(&worldgen::Map, i32)>,
+        materials: &[engine::materials::Material],
     ) -> bool {
         let t = tick as f32;
         let pulse = light(134., 30., 6.) * (0.65 + 0.3 * (t * 0.5).sin());
         let flame = light(155., 60., 9.) * (0.91 + 0.09 * (t * 0.42).sin());
         let mut active = false;
-        let materials = engine::materials::registry().materials();
         for (y, row) in ids.chunks_exact(width).enumerate() {
             for (x, &id) in row.iter().enumerate() {
                 if id == AIR {
@@ -86,18 +86,17 @@ impl LightMap {
                     }
                     LAMP => light(173., 92., 18.),
                     30 | 50 => pulse,
+                    id if (PARTICLE_ID..128).contains(&id)
+                        && materials[(id - PARTICLE_ID) as usize].glow != 0 =>
+                    {
+                        let [_, r, g, b] =
+                            materials[(id - PARTICLE_ID) as usize].glow.to_be_bytes();
+                        light(r as f32, g as f32, b as f32)
+                    }
                     FIRE | BURNING => flame,
                     LAVA => light(178., 42., 5.),
                     DUST => light(92., 64., 13.),
                     ELIXIR => light(82., 8., 63.),
-                    id if id >= PARTICLE_ID => {
-                        let glow = materials[(id - PARTICLE_ID) as usize].glow;
-                        if glow == 0 {
-                            continue;
-                        }
-                        let [_, r, g, b] = glow.to_be_bytes();
-                        light(r as f32, g as f32, b as f32)
-                    }
                     _ => continue,
                 };
                 self.emit(i, color);
@@ -251,6 +250,7 @@ impl Canvas {
                 self.w as usize,
                 w.tick,
                 mine.map(|(g, _)| (g.map.as_ref(), world.1)),
+                w.materials().materials(),
             );
             let mut source = |p: V, color: Vec4| {
                 if point_in(p, xy(size)) {

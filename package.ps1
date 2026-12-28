@@ -26,6 +26,8 @@ try {
     Copy-Item -LiteralPath "amber.bat" -Destination "$out/amber.bat"
     Copy-Item -LiteralPath "world-editor.bat" -Destination "$out/world-editor.bat"
     Copy-Item -LiteralPath "entity-editor.bat" -Destination "$out/entity-editor.bat"
+    Copy-Item -LiteralPath "material-editor.bat" -Destination "$out/material-editor.bat"
+    Copy-Item -LiteralPath "MATERIALS.md" -Destination "$out/MATERIALS.md"
     Copy-Item -LiteralPath "ENTITIES.md" -Destination "$out/ENTITIES.md"
     Copy-Item -LiteralPath "SCRIPTING.md" -Destination "$out/SCRIPTING.md"
     Copy-Item -LiteralPath "engine/materials.json" -Destination "$out/asset-pack/materials.json"

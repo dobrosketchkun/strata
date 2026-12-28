@@ -54,6 +54,16 @@ impl World {
         Self::with_options(size, seed, WorldOptions::default())
     }
     pub fn with_options(size: Cell, seed: u64, options: WorldOptions) -> Self {
+        Self::with_materials(size, seed, options, materials::shared().clone())
+    }
+    /// Isolate a simulation with its own compiled definitions. Resolve particle
+    /// IDs through this world's registry. Serialized files use the startup pack.
+    pub fn with_materials(
+        size: Cell,
+        seed: u64,
+        options: WorldOptions,
+        pack: std::sync::Arc<materials::Registry>,
+    ) -> Self {
         assert!(
             size.0 >= 2 && size.1 >= 2,
             "world dimensions must each be at least two pixels"
@@ -81,10 +91,13 @@ impl World {
             tick: 0,
             heat: HashMap::new(),
             rng: fastrand::Rng::with_seed(seed),
-            solver: Solver::new(size, options.vent_smoke),
+            solver: Solver::with_materials(size, options.vent_smoke, pack),
             blasts: vec![],
             overflow: false,
         }
+    }
+    pub fn materials(&self) -> &materials::Registry {
+        &self.solver.pack
     }
     pub fn at(&self, (x, y): Cell) -> u8 {
         if x < 0 || y < 0 || x >= self.size.0 || y >= self.size.1 {
@@ -111,7 +124,8 @@ impl World {
         }
         let pos = (pos + v(self.rng.f32() - 0.5, self.rng.f32() - 0.5) * 0.05)
             .clamp(V::splat(0.51), xy(self.size) - V::splat(0.51));
-        self.p.push(Particle::new(pos, m, self.rng.f32()))
+        self.p
+            .push(Particle::new_in(pos, m, self.rng.f32(), &self.solver.pack))
     }
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, m: Kind) {
         for i in 0..(w * 100 + 107) / 108 {
@@ -485,7 +499,7 @@ impl World {
         let mut hot = Cells::new();
         let mut wet = Cells::new();
         let mut fuel = vec![];
-        let pack = crate::materials::registry();
+        let pack = &self.solver.pack;
         for q in &self.p {
             let c = cell(q.p / 4.);
             let prop = pack.properties(q.kind);
@@ -708,7 +722,7 @@ impl World {
         if self.tick.is_multiple_of(4) {
             self.react()
         }
-        let pack = crate::materials::registry();
+        let pack = &self.solver.pack;
         self.p
             .retain(|q| q.life > 0. || pack.properties(q.kind).lifetime.is_none());
         if self.tick.is_multiple_of(12) {

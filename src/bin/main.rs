@@ -2,6 +2,13 @@
 use strata::{app, checks};
 fn main() {
     app::init();
+    if app::arg("--material-editor") {
+        macroquad::Window::from_config(
+            app::config("Strata / Material editor", 1280, 800),
+            app::material_editor(),
+        );
+        return;
+    }
     let fps = app::number("--stress", 0);
     if fps > 0 {
         app::stress(fps);

@@ -24,6 +24,12 @@ Try Cave dust with Ember drill underground or Frost jet over water.
 Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
+MATERIAL EDITOR
+Double-click material-editor.bat. Watch Moon dust mix with Water.
+Click Turns into, choose Gold and watch the particle counts change.
+Use Liquid, Grain or Gas to create your own substance. Click Save pack
+and restart the previews to load your changes. See MATERIALS.md.
+
 ENTITY EDITOR
 Double-click entity-editor.bat. Create a creature variant, choose Attack
 and try Volley. Click in the test area to move the target. Animation edits

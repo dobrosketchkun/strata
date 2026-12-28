@@ -1,8 +1,9 @@
 //! Particle materials, reactions, neighbor search and contact impulses.
-use crate::materials::{registry, Phase};
+use crate::materials::{self, Phase, Registry};
 use crate::{cell, v, Cell, V};
 use rapier2d::prelude::RigidBodyHandle;
 use rayon::prelude::*;
+use std::sync::Arc;
 use Kind::*;
 pub const LIMIT: usize = 60000;
 pub const DT: f32 = 1. / 180.;
@@ -129,9 +130,13 @@ pub struct Particle {
 }
 impl Particle {
     pub fn new(p: V, kind: Kind, t: f32) -> Self {
-        let life = match registry().properties(kind).lifetime {
+        Self::new_in(p, kind, t, materials::registry())
+    }
+    pub(crate) fn new_in(p: V, kind: Kind, t: f32, pack: &Registry) -> Self {
+        let prop = pack.properties(kind);
+        let life = match prop.lifetime {
             Some([lo, hi]) => lo + t * (hi - lo),
-            None if kind.grain() => t * 0.06,
+            None if prop.phase == Phase::Grain => t * 0.06,
             None => 0.,
         };
         Self {
@@ -143,13 +148,13 @@ impl Particle {
             exposure: 0.,
         }
     }
-    fn transform(&mut self, into: Kind, i: usize) {
+    fn transform(&mut self, into: Kind, i: usize, pack: &Registry) {
         let original = self.kind;
         // Stagger the lifetime of newly created vapors without consuming world RNG.
         let t = (i.wrapping_mul(71) % 101) as f32 * 0.01;
-        let mut product = Self::new(self.p, into, t);
+        let mut product = Self::new_in(self.p, into, t, pack);
         product.vel = self.vel;
-        if into.grain() {
+        if pack.properties(into).phase == Phase::Grain {
             product.life = (i % 7) as f32 * 0.01;
         }
         if original == Lava && into == Sand {
@@ -157,17 +162,18 @@ impl Particle {
         }
         *self = product;
     }
-    fn thermal(&mut self, i: usize, prop: &crate::materials::Properties) {
+    fn thermal(&mut self, i: usize, pack: &Registry) {
+        let prop = pack.properties(self.kind);
         if prop.lifetime.is_some() {
             self.life -= DT;
         }
         // Splinters are tagged sand produced by rigid timber fracture.
         if self.kind == Sand && self.tag == 1 && self.exposure > 0.85 {
-            self.transform(Fire, i);
+            self.transform(Fire, i, pack);
         } else if let Some((_, into)) = prop.change.filter(|(after, _)| self.exposure > *after) {
-            self.transform(into, i);
+            self.transform(into, i, pack);
         } else if let Some(into) = prop.decay.filter(|_| self.life <= 0.) {
-            self.transform(into, i);
+            self.transform(into, i, pack);
         }
     }
 }
@@ -211,6 +217,7 @@ impl Neighborhood {
 }
 
 pub struct Solver {
+    pub(crate) pack: Arc<Registry>,
     size: V,
     vent: bool,
     stride: usize,
@@ -224,11 +231,15 @@ pub struct Solver {
 }
 impl Solver {
     pub fn new(size: Cell, vent: bool) -> Self {
+        Self::with_materials(size, vent, materials::shared().clone())
+    }
+    pub(crate) fn with_materials(size: Cell, vent: bool, pack: Arc<Registry>) -> Self {
         let (w, h) = (size.0 as usize, size.1 as usize);
         // Round up partial edge buckets before adding the one-bucket search halo.
         let stride = w.div_ceil(2) + 2;
         let tw = w.div_ceil(5) + 2;
         Self {
+            pack,
             size: crate::xy(size),
             vent,
             stride,
@@ -242,7 +253,7 @@ impl Solver {
         }
     }
     fn index(&mut self, p: &[Particle]) -> bool {
-        let physics = &registry().physics;
+        let physics = &self.pack.physics;
         let mut has_liquid = false;
         self.head.fill(usize::MAX);
         self.liquid.fill(0);
@@ -267,10 +278,9 @@ impl Solver {
         has_liquid
     }
     pub fn react(&mut self, p: &mut [Particle], cycle: usize) {
-        let pack = registry();
         let present = p.iter().fold(0u64, |mask, q| mask | q.kind.bit());
         let mut active = 0;
-        for (i, &trigger) in pack.triggers.iter().enumerate() {
+        for (i, &trigger) in self.pack.triggers.iter().enumerate() {
             if trigger & present != 0 {
                 active |= 1u64 << i;
             }
@@ -279,6 +289,7 @@ impl Solver {
             return;
         }
         self.index(p);
+        let pack = &self.pack;
         // Read the same neighborhood for all particles, then commit together.
         let mut out = vec![None; p.len()];
         parallel(&mut out, |i, result| {
@@ -310,7 +321,7 @@ impl Solver {
                 if into == q.kind {
                     q.exposure = 1.;
                 } else {
-                    q.transform(into, i);
+                    q.transform(into, i, pack);
                 }
             }
         }
@@ -342,8 +353,6 @@ impl Solver {
             return impulses;
         }
         let [g, pressure, visc, friction, cohesion, wind] = params;
-        let physics = &registry().physics;
-        let water = &physics[Water as usize];
         for tile in &mut self.tiles {
             tile.clear()
         }
@@ -362,6 +371,9 @@ impl Solver {
             // Without liquid or wind, no force depends on pressure. Always
             // rebuild the grid because heat can change the materials mid-tick.
             let needs_density = self.index(p) || wind != 0.;
+            let pack = &self.pack;
+            let physics = &pack.physics;
+            let water = &physics[Water as usize];
             timer.split(|t| &mut t.grid);
             let (head, next, stride) = (&self.head, &self.next, self.stride);
             let density = |i: usize, near: &mut Neighborhood| {
@@ -549,7 +561,7 @@ impl Solver {
                     let i = offset + local;
                     let (dv, e) = self.delta[i];
                     q.exposure = e;
-                    q.thermal(i, &physics[q.kind as usize]);
+                    q.thermal(i, pack);
                     let m = q.kind;
                     let props = &physics[m as usize];
                     let radius = 0.51

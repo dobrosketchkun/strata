@@ -1,21 +1,26 @@
-//! Startup-only particle definitions. JSON keys are translated into compact
-//! numeric indices and contact masks before creating the first world.
+//! Compile particle definitions into compact indices and contact masks.
 use crate::fluid::{Kind, EXTRA, KINDS};
 use serde::Deserialize;
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 pub const DEFAULT_JSON: &str = include_str!("../materials.json");
-static ACTIVE: OnceLock<Registry> = OnceLock::new();
+static ACTIVE: OnceLock<Arc<Registry>> = OnceLock::new();
 
 pub fn registry() -> &'static Registry {
-    ACTIVE.get_or_init(|| Registry::parse(DEFAULT_JSON).expect("valid bundled materials"))
+    shared()
+}
+pub(crate) fn shared() -> &'static Arc<Registry> {
+    ACTIVE.get_or_init(|| Arc::new(Registry::parse(DEFAULT_JSON).expect("valid bundled materials")))
 }
 
 /// Install once, before using particles, reading blueprints or starting workers.
 pub fn install(json: &str) -> Result<(), String> {
     let pack = Registry::parse(json)?;
     ACTIVE
-        .set(pack)
+        .set(Arc::new(pack))
         .map_err(|_| "Materials already initialized".into())
 }
 

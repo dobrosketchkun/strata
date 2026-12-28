@@ -14,6 +14,11 @@ For source builds use stable Rust. Cargo downloads locked dependencies on the fi
 | The Sump | Double-click `expedition.bat` | `cargo run --locked --release --bin expedition` |
 | World editor | Double-click `world-editor.bat` | `cargo run --locked --release --bin expedition -- --world-editor` |
 | Entity editor | Double-click `entity-editor.bat` | `cargo run --locked --release --bin expedition -- --entity-editor` |
+| Material editor | Double-click `material-editor.bat` | `cargo run --locked --release --bin main -- --material-editor` |
+
+## Material editor
+
+Open **material-editor.bat** and watch Moon dust mix with Water. Click **Turns into**, choose Gold and watch the product counts change. Create a liquid, grain or gas, adjust its physics and color, and try your own contact rules in the live chamber. **Save pack** writes `materials.json`. Restart the previews to load it. See the [material editor guide](MATERIALS.md).
 
 ## Entity editor
 
