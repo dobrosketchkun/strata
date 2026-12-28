@@ -6,6 +6,7 @@ const HISTORY: usize = 132;
 const RED: u32 = 0xff8273;
 
 pub(super) struct Monitor {
+    pub lighting: bool,
     open: bool,
     held: bool,
     rect: Rect,
@@ -17,9 +18,10 @@ pub(super) struct Monitor {
 impl Monitor {
     pub fn new(bounds: Rect) -> Self {
         Self {
+            lighting: true,
             open: arg("--profile"),
             held: false,
-            rect: Rect::new(bounds.x + 14., bounds.y + 14., 296., 508.),
+            rect: Rect::new(bounds.x + 14., bounds.y + 10., 296., 528.),
             bounds,
             drag: None,
             frames: VecDeque::with_capacity(HISTORY),
@@ -100,6 +102,16 @@ impl Monitor {
             }
         }
         text("Performance", x + 6., y + 12., 20, LIGHT);
+        text("Dynamic lighting", x, y + 495., 16, LIGHT);
+        if button(
+            Rect::new(x + 180., y + 490., 84., 26.),
+            if self.lighting { "On" } else { "Off" },
+            self.lighting,
+            mouse,
+        ) {
+            self.lighting = !self.lighting;
+            self.clear();
+        }
         if button(
             Rect::new(x + 137., y + 10., 62., 26.),
             if self.held { "Live" } else { "Hold" },

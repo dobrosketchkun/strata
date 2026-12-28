@@ -389,6 +389,7 @@ pub async fn sandbox() {
         if let Some(p) = &mut probe {
             p.simulated(&mut w, &clock);
         }
+        canvas.lighting = monitor.lighting;
         canvas.render(&w, (0, 0), (0, 0), None);
         if let Some(p) = &mut probe {
             p.rendered();
@@ -448,7 +449,9 @@ pub async fn sandbox() {
             break;
         }
         next_frame().await;
-        monitor.record(probe);
+        if canvas.lighting == monitor.lighting {
+            monitor.record(probe);
+        }
     }
 }
 fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::Progress) -> bool {
@@ -562,6 +565,7 @@ pub async fn expedition(seed: u32) {
             next_frame().await;
             continue;
         }
+        canvas.lighting = monitor.lighting;
         if progress.modal() {
             attacking = false;
             queued = None;
@@ -628,6 +632,7 @@ pub async fn expedition(seed: u32) {
         if zoom != g.zoom {
             g.zoom = zoom;
             canvas = Canvas::new(zoom.size());
+            canvas.lighting = monitor.lighting;
             texture = canvas.texture();
         }
         fit(
@@ -869,7 +874,9 @@ pub async fn expedition(seed: u32) {
             break;
         }
         next_frame().await;
-        monitor.record(probe);
+        if canvas.lighting == monitor.lighting {
+            monitor.record(probe);
+        }
     }
 }
 pub fn snapshot(mine: bool, seed: u32) {

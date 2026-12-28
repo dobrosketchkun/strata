@@ -22,7 +22,7 @@ cargo doc --locked -p strata-engine --no-deps --open
 
 ## Matter Lab
 
-Select one of 19 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy and Wilds and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
+Select one of 20 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy and Wilds and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
 
 Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sand and heat the resulting ore. Point at a pixel to inspect its material. **Wilds** includes blood, meat, burning oil and six new materials.
 
@@ -47,6 +47,7 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 | 17 · Waterwheel | Watch the left tank drain onto the paddles. Fill the right tank to brake the wheel and reverse its spin. |
 | 18 · Steam balance | Rising steam pushes up the left bell. Watch the pointer move across the 10° marks. Add steam under the right bell as the first charge condenses. |
 | 19 · Impact sluice | A falling stone strikes the switch on the right. The hatch under the water tank drops open. Remove the stone before testing to keep the tank full. |
+| 20 · Light gates | Click the striped plugs with Erase to pour lava, sun dust and elixir into separate pools. Watch the light move down the chutes. |
 
 Try `run.bat --scene 17 --paused` or `run.bat --scene 18 --paused`. Both machines use breakable timber on a free-turning axle. Chisel off a paddle or puncture a bell to change how it runs. Cut through the center of the brass hub to release it. The steam balance starts with a finite charge of vapor and uses the force of rising particles.
 
@@ -103,6 +104,8 @@ Walk with A/D or the arrow keys. Use W or Space to rise and S to descend. Hold t
 
 Click **Kick** to switch the left button between kicking and blasting. Aim at a nearby object and hold to repeat. Middle-click or hold E for a kick without changing modes. You can kick loose pieces of broken structures too.
 
+The miner's headlamp follows the pointer. Aim at the crate on the left and kick it to move its shadow. Smoke, steam and water weaken the beam. Lamps, hot materials, sun dust, elixir, armed kegs, creatures and projectiles cast colored light. Only a shot from the miner draws a tracer.
+
 | Starting dock | What to try |
 | --- | --- |
 | Braced crate on the left | Kick it under the hopper. Blast it to split the wood. |
@@ -155,6 +158,8 @@ Chunks leaving this window freeze. Expedition keeps recently unloaded terrain an
 ## Performance monitor
 
 Click the **fps** button in either app to show or hide the monitor. Drag its title to move it out of the way. You can also launch with `--profile`. In Expedition, click **Play** if the saved run starts paused.
+
+Click **Dynamic lighting** at the bottom of the panel to compare the same scene with the lights on and off. The switch resets the timing history and lasts for the current session. Watch **Pixel render** to see the CPU cost. Blast rings and sparks stay visible in both modes.
 
 The chart keeps up to 132 running frames. **Hold** freezes the measurements while the simulation keeps going. Hover over a bar to inspect that frame's costs, particle count and number of simulation ticks. Move off the chart to see averages again. **Live** resumes recording and **Reset** clears the measurements. Pausing the simulation suspends recording.
 

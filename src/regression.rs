@@ -13,6 +13,24 @@ fn total(w: &World) -> usize {
         + w.rigid.parts.values().map(|b| b.cells.len()).sum::<usize>()
 }
 #[test]
+fn light_gates_hold_then_release_each_material() {
+    let mut w = scene(20);
+    assert!(w.p.iter().all(|q| w.at(cell(q.p)) == AIR));
+    run(&mut w, 120);
+    assert!(w.p.iter().all(|q| q.kind == Water || q.p.y < 95.));
+    for x in [56, 160, 264] {
+        w.cut(center((x, 87)), 9., Erase);
+    }
+    run(&mut w, 60);
+    for kind in [Lava, Glow, Elixir] {
+        assert!(
+            w.p.iter().any(|q| q.kind == kind && q.p.y > 103.),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
 fn mechanisms_respond_to_particle_load() {
     for n in [17, 18] {
         let mut w = scene(n);

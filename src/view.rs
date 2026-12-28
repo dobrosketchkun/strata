@@ -1,3 +1,4 @@
+mod lighting;
 use crate::props::PropArt;
 use crate::{
     fluid::{Kind::*, COLORS, NAMES},
@@ -40,6 +41,8 @@ pub struct Canvas {
     rock: Vec<(Cell, u32)>,
     vignette: Vec<u32>,
     backdrops: Vec<Vec<u32>>,
+    lights: lighting::LightMap,
+    pub lighting: bool,
 }
 impl Canvas {
     pub fn new((w, h): Cell) -> Self {
@@ -53,6 +56,8 @@ impl Canvas {
             rock: Vec::new(),
             vignette: Vec::new(),
             backdrops: Vec::new(),
+            lights: Default::default(),
+            lighting: true,
         }
     }
     pub fn inspect(&self, (x, y): Cell) -> (&'static str, u32) {
@@ -285,6 +290,10 @@ impl Canvas {
         bg
     }
     pub fn render(&mut self, w: &World, offset: Cell, origin: Cell, bg: Option<&Canvas>) {
+        self.layers(w, offset, origin, bg);
+        self.illuminate(w, offset, origin, None);
+    }
+    fn layers(&mut self, w: &World, offset: Cell, origin: Cell, bg: Option<&Canvas>) {
         let (ox, oy) = offset;
         let x0 = ox + origin.0;
         let y0 = oy + origin.1;
@@ -353,7 +362,6 @@ impl Canvas {
                 }
             }
         }
-        let mut fires = vec![];
         for q in &w.p {
             if q.kind == Water {
                 if let Some(k) = self.index(cell(q.p - xy(offset))) {
@@ -417,14 +425,7 @@ impl Canvas {
                 if m == Oil {
                     c += ((q.exposure * 210.).min(65.) as u32) << 16
                 }
-                if m == Lava && i % 21 == 0 {
-                    self.glow(p, 13, 0x521400, 0.7)
-                }
-                if m == Glow && i % 6 == 0 {
-                    self.glow(p, 10, 0x593609, 0.65)
-                }
                 if matches!(m, Fire | Burning) {
-                    fires.push(p);
                     c = 0xff0038 + ((95 + (q.life * 260.) as u32 % 139) << 8)
                 }
                 c = tint(c, ((i * 17) % 29) as f32 - 14.);
@@ -456,7 +457,6 @@ impl Canvas {
                 }
             }
         }
-        let mut lamps = vec![];
         // Cache only interior stone. Exposed edges, lights, damage and
         // temperature still update every frame. World keys survive scrolling.
         if bg.is_some() && self.rock.is_empty() {
@@ -510,9 +510,6 @@ impl Canvas {
                         if above { 0x7daa54 } else { 0x255536 },
                         ((wx * 7 + wy * 13).rem_euclid(27) - 13) as f32,
                     );
-                }
-                if m == LAMP && w.at((x - 1, y)) != LAMP && w.at((x, y - 1)) != LAMP {
-                    lamps.push(v(i as f32 + 1., j as f32 + 1.))
                 }
                 if timber(m) {
                     if let Some(&heat) = w.heat.get(&(x / 4, y / 4)) {
@@ -572,9 +569,6 @@ impl Canvas {
                     }
                     self.line(a - V::X * 2., a + V::X * 2., 0xd89649, prop.id());
                 }
-                if prop.armed() {
-                    self.glow(pos, 13, 0xff5419, 0.55 + (w.tick as f32 * 0.5).sin() * 0.25);
-                }
             }
             let radius = (piece.max - piece.min).length();
             let (xmin, ymin) = cell(pos - V::splat(radius));
@@ -630,19 +624,6 @@ impl Canvas {
                 }
             }
         }
-        if bg.is_some() {
-            for p in lamps {
-                self.glow(
-                    p,
-                    17 + (w.tick as f32 * 0.16 + p.x).sin().round() as i32,
-                    0x5a310a,
-                    1.,
-                )
-            }
-            for &p in fires.iter().step_by((fires.len() / 12).max(1)) {
-                self.glow(p, 9, 0x401503, 1.)
-            }
-        }
     }
     fn wildlife(&mut self, g: &Mine) {
         use crate::monsters::Species::*;
@@ -664,14 +645,6 @@ impl Canvas {
                 Puff => (0xce4f98, 0xffb6cf, 0x652b62, 0xfffa8b),
                 Drake => (0xe45126, 0xffb52b, 0x6a2234, 0xfffb83),
             };
-            let glow = if m.windup > 0 {
-                1.
-            } else if m.kind == Eye {
-                0.45
-            } else {
-                0.12
-            };
-            self.glow(pos, 13, bright, glow);
             let pulse = m.windup > 0 && m.windup % 8 < 4;
             let bob = (m.phase * 1.4).sin().round() as i32;
             let step = (m.phase * 3.).sin().round() as i32;
@@ -860,7 +833,6 @@ impl Canvas {
             if m.windup > 0 {
                 let a = pos + m.aim * (m.kind.half().x + 1.);
                 if matches!(m.kind, Eye | Spitter | Wisp | Drake) {
-                    self.glow(a, 7, eye, 0.9);
                     for i in 0..4 {
                         let p = a + V::from_angle(i as f32 * 1.57 + m.phase * 2.)
                             * (1. + m.windup as f32 * 0.12);
@@ -894,7 +866,6 @@ impl Canvas {
                 _ => (0xff6627, 43),
             };
             self.line(p - s.vel.normalize_or_zero() * 4., p, col, id);
-            self.glow(p, 8, col, 0.85);
             self.put(cell(p), 0xfffee2, id);
         }
     }
@@ -905,26 +876,9 @@ impl Canvas {
         let aim = aim - g.viewport();
         let d = if aim.x >= pos.x { 1 } else { -1 };
         let t = g.world.tick;
-        self.glow(pos - v(0., 7.), 20, 0x27220c, 1.);
-        for &(p, _, born) in &g.world.blasts {
-            let p = p + g.origin - g.viewport();
-            let age = (t - born) as f32;
-            self.glow(p, 22, 0xdc963c, (1. - age / 13.).max(0.));
-            if age < 4. {
-                self.line(pos - v(0., 5.), p, 0xffea92, 0)
-            }
-            for i in 0..48 {
-                let n = V::from_angle(i as f32 * std::f32::consts::TAU / 48.);
-                if age < 8. {
-                    let r = 4. + age * 1.6;
-                    self.line(p + n * r, p + n * (r + 1.), 0xffbc4a, 0)
-                }
-                if i < 19 && i as f32 >= age {
-                    let delta = V::from_angle(i as f32 * 2.391)
-                        * ((age + 2.) * (0.43 + (i % 5) as f32 * 0.19));
-                    let q = p + delta + v(0., 0.026 * age * age);
-                    self.line(q, q + delta * 0.15, 0xffb94f, 0)
-                }
+        if let Some((start, end, born)) = g.tracer {
+            if t - born < 4 {
+                self.line(start - g.viewport(), end - g.viewport(), 0xffea92, 0);
             }
         }
         if self.vignette.is_empty() {
@@ -1140,12 +1094,9 @@ fn surface(
 }
 pub fn mine_frame(g: &Mine, canvas: &mut Canvas, bg: &Canvas, aim: V) {
     debug_assert_eq!((canvas.w, canvas.h), g.zoom.size());
-    canvas.render(
-        &g.world,
-        cell(g.viewport() - g.origin),
-        cell(g.origin),
-        Some(bg),
-    );
+    let offset = cell(g.viewport() - g.origin);
+    canvas.layers(&g.world, offset, cell(g.origin), Some(bg));
+    canvas.illuminate(&g.world, offset, cell(g.origin), Some((g, aim)));
     canvas.wildlife(g);
     canvas.diver(g, aim);
     if g.hurt_flash > 0 {

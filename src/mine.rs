@@ -152,6 +152,8 @@ pub struct Mine {
     pub(crate) stream_ms: f64,
     cooldown: u32,
     pub boot: Option<(V, usize, bool)>,
+    /// Cosmetic tracer endpoints in world coordinates, independent of window shifts.
+    pub(crate) tracer: Option<(V, V, usize)>,
     active: HashSet<Cell>,
     cache: cache::Cache,
     frozen: HashMap<Cell, Vec<(Piece, Pose)>>,
@@ -183,6 +185,7 @@ impl Mine {
             stream_ms: 0.,
             cooldown: 0,
             boot: None,
+            tracer: None,
             active: HashSet::new(),
             cache: cache::Cache::new()?,
             frozen: HashMap::new(),
@@ -214,6 +217,7 @@ impl Mine {
                 }
             }
             self.boot = None;
+            self.tracer = None;
             self.cooldown = 0;
             self.camera = self.pos - v(0., 13.);
             self.vel = V::ZERO
@@ -517,6 +521,7 @@ impl Mine {
             }
         }
         self.world.cut(hit, 10., Tool::Blast);
+        self.tracer = Some((p + self.origin, hit + self.origin, self.world.tick));
         self.cooldown = 13
     }
     pub fn advance(&mut self, input: Input) {

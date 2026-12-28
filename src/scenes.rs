@@ -89,7 +89,7 @@ pub const FIELD_TOOLS: [usize; BRUSH.len()] = [
 pub fn tool_page(k: usize) -> usize {
     PAGES.iter().position(|p| p.contains(&k)).unwrap_or(0)
 }
-pub const EXPERIMENTS: [(&str, usize, &str); 19] = [
+pub const EXPERIMENTS: [(&str, usize, &str); 20] = [
     (
         "Breakwater",
         6,
@@ -185,6 +185,11 @@ pub const EXPERIMENTS: [(&str, usize, &str); 19] = [
         0,
         "The falling stone hits the switch and releases the hatch. Try removing the stone first.",
     ),
+    (
+        "Light gates",
+        7,
+        "Erase the striped plugs to release lava, sun dust and elixir over the water.",
+    ),
 ];
 pub const PARAMS: [(&str, f32, f32); 6] = [
     ("Gravity", 0., 200.),
@@ -229,6 +234,28 @@ pub const BRUSH: [Tool; 33] = [
     Pour(Mud),
     Pour(Glow),
 ];
+fn light_gates(w: &mut World) {
+    for (x, material) in [(56, Lava), (160, Glow), (264, Elixir)] {
+        for d in [-1, 1] {
+            w.rect(x + 35 * d - 3, 12, 7, 40, ROCK);
+            for i in 0..24 {
+                w.rect(x + d * (35 - i) - 3, 52 + i, 7, 7, ROCK);
+            }
+            w.rect(x + d * 12 - 3, 81, 7, 12, ROCK);
+            w.rect(x + d * 12 - 5, 91, 11, 4, ROCK);
+        }
+        w.rect(x - 8, 84, 17, 6, WALL);
+        w.fill(x - 29, 20, 59, 31, material);
+    }
+    for x in [108, 212] {
+        w.rect(x - 4, 124, 9, 56, ROCK);
+        w.rect(x - 7, 120, 15, 5, ROCK);
+    }
+    for (x, width) in [(3, 99), (115, 91), (219, 98)] {
+        w.fill(x, 148, width, 30, Water);
+    }
+}
+
 fn mount(w: &mut World, axle: Cell, shape: impl Fn(i32, i32) -> bool) {
     let mut cells = solids::Cells::new();
     for y in 0..w.size.1 {
@@ -536,6 +563,7 @@ pub fn scene(n: usize) -> World {
         17 => waterwheel(&mut w),
         18 => steam_balance(&mut w),
         19 => impact_sluice(&mut w),
+        20 => light_gates(&mut w),
         _ => panic!("invalid scene"),
     };
     w.release();

@@ -66,6 +66,14 @@ On load the host validates the manifest and pages, creates a private streaming c
 
 Writes use a per-seed lock and a temporary file in the save directory. The host flushes, syncs and reloads the candidate before replacing the primary. A separate atomic replacement keeps the previous valid checkpoint as a backup. Recovery leaves that backup intact. Unknown versions disable writing for the session.
 
+## Lighting and effects
+
+The [lighting pass](src/view/lighting.rs) runs after particles, terrain and moving bodies have filled the canvas. It reads the material IDs used by the inspector and writes only to the color buffer. Sprites and the interface are drawn afterwards. The two apps share the same pass. Its animations use the simulation tick and consume no simulation randomness.
+
+Diffuse light uses a world-aligned grid of 4 × 4 pixels. Each cell keeps the strongest source per color channel. Two sweeps propagate light through air and attenuate it in smoke, steam and water. Opaque cells receive light but pass on only their own emission. Bilinear sampling softens the result. This bounds the cost of a full lava lake but can soften thin shadows or leak light when an emitter and a wall share a cell. Sources outside the canvas are omitted.
+
+The miner's headlamp traces a separate fan of rays up to 96 pixels against the full-resolution material IDs. A one-pixel shutter can block the beam. The light map and beam buffers are reused between frames. Saves contain no lighting cache. A short-lived shot tracer is cosmetic and clears on reload.
+
 ## Performance measurements
 
 Set `world.timings = Some(Default::default())` before a batch of ticks. Read and clear it with `world.timings.take()` afterwards. [Phase timings](engine/src/profile.rs) accumulate elapsed milliseconds across all three particle substeps and any catch-up ticks. Measuring around whole passes includes time waiting for parallel workers. The default is off.
@@ -112,9 +120,22 @@ The streaming benchmark drives the camera one pixel per tick with physics and re
 | Return along the route | 2.25 ms | 1.13 ms | 3.14 ms | 1.60 ms |
 | Repeated boundary crossing | 5.82 ms | 1.24 ms | 8.59 ms | 1.70 ms |
 
+### Lighting measurements
+
+Three alternating pairs of uncapped Expedition runs compared `17ceb1c` with dynamic lighting enabled in the revised build. Both ran on Windows x86-64 in release mode with seed 37, Wide zoom and eight workers. Draw columns give the median of each build's three mean CPU rendering times. The frame percentiles include simulation and drawing. The benchmark excludes GPU submission and presentation.
+
+| Scenario | Previous draw | Lit draw | Lit frame p95 | Lit frame p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Hover | 1.42 ms | 1.97 ms | 8.35 ms | 10.31 ms |
+| Repeated blasts | 1.42 ms | 1.96 ms | 10.15 ms | 13.87 ms |
+| Flight and blasts | 1.70 ms | 2.27 ms | 11.01 ms | 13.21 ms |
+| Dam break | 1.06 ms | 1.65 ms | 11.00 ms | 12.85 ms |
+
+One additional lit run with `--bench --paced` sustained 0.998–1.000 simulated seconds per wall second and dropped no simulation time. Eight of 883 frames exceeded the 16.67 ms CPU budget. The longest frame took 30.66 ms during flight.
+
 ## Recommended roadmap
 
-The Workshop, gameplay API, Expedition checkpoints and performance monitor are available. Use measurements to prioritize simulation improvements before adding more rendering work.
+The Workshop, gameplay API, Expedition checkpoints, performance monitor and dynamic lighting are available. Use measurements to prioritize simulation improvements before adding more rendering work.
 
 | Priority | Build | Acceptance test |
 | --- | --- | --- |
@@ -122,7 +143,7 @@ The Workshop, gameplay API, Expedition checkpoints and performance monitor are a
 | 2 | **A gameplay API.** First version available for rigid objects and material ignition. | Make a gate open on impact using game code. No change to the particle solver or Rapier wrapper is needed. |
 | 3 | **Durable saves.** Expedition saves per seed, verifies each checkpoint and keeps a backup. | Break a chain, leave a spinning wheel behind, quit and resume. Check the chain, angle, motion and player state after returning. |
 | 4 | **Performance tools.** Both applications have a live monitor. Expedition has uncapped and paced CPU benchmarks. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
-| 5 | **Presentation and distribution.** Add an asset registry, animation and sound driven by events, lighting, input preferences and a packaged build. | Launch on a clean computer without Cargo. Swap a creature's art and sounds without editing the physics. |
+| 5 | **Presentation and distribution.** Both apps have lighting and visual effects. Add an asset registry, animation and sound driven by events, input preferences and a packaged build. | Launch on a clean computer without Cargo. Swap a creature's art and sounds without editing the physics. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 
