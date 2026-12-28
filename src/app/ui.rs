@@ -145,6 +145,9 @@ thread_local! {
         .into_iter().find_map(|path|std::fs::read(path).ok().and_then(|data|load_ttf_font_from_bytes(&data).ok()));
 }
 pub(super) fn text(s: &str, x: f32, y: f32, size: u16, c: u32) {
+    scaled_text(s, x, y, size, c, 1.);
+}
+fn scaled_text(s: &str, x: f32, y: f32, size: u16, c: u32, aspect: f32) {
     FACE.with(|face| {
         draw_text_ex(
             s,
@@ -153,6 +156,7 @@ pub(super) fn text(s: &str, x: f32, y: f32, size: u16, c: u32) {
             TextParams {
                 font: face.as_ref(),
                 font_size: size,
+                font_scale_aspect: aspect,
                 color: color(c),
                 ..Default::default()
             },
@@ -170,13 +174,38 @@ pub(super) fn fit(s: &str, r: Rect, size: u16, c: u32) {
         size -= 1
     }
     let dim = FACE.with(|face| measure_text(s, face.as_ref(), size, 1.));
-    text(
+    // Keep unusually wide pack labels within the button at the minimum font size.
+    let width = dim.width.min(r.w - 5.);
+    scaled_text(
         s,
-        r.x + (r.w - dim.width) * 0.5,
+        r.x + (r.w - width) * 0.5,
         r.y + (r.h - size as f32) * 0.5,
         size,
         c,
+        if dim.width > 0. {
+            width / dim.width
+        } else {
+            1.
+        },
     )
+}
+pub(super) fn fit_hint(s: &str, r: Rect) {
+    let width = FACE.with(|face| measure_text(s, face.as_ref(), 13, 1.).width);
+    if width <= r.w - 5. {
+        fit(s, r, 15, DIM);
+        return;
+    }
+    // Prefer a space near the middle. Unbroken strings still split on a character boundary.
+    let center = s.chars().count() / 2;
+    let split = s
+        .char_indices()
+        .enumerate()
+        .min_by_key(|(i, (_, ch))| i.abs_diff(center) + if ch.is_whitespace() { 0 } else { 8 })
+        .map_or(0, |(_, (at, _))| at);
+    let (a, b) = s.split_at(split);
+    let h = r.h * 0.5;
+    fit(a.trim_end(), Rect::new(r.x, r.y, r.w, h), 14, DIM);
+    fit(b.trim_start(), Rect::new(r.x, r.y + h, r.w, h), 14, DIM);
 }
 pub(super) fn ui(size: V) -> V {
     clear_background(color(DARK));

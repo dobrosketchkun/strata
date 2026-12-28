@@ -9,7 +9,7 @@ In a source checkout run `run.bat --check-entities` to check materials, creature
 $LASTEXITCODE
 ```
 
-Zero means the pack loaded. A missing file uses its embedded version. If either entity file fails validation, a normal launch shows a warning and uses the embedded pair. Use a temporary run to experiment with edits. Launch `expedition.bat --creatures --no-save` from source or `.\Expedition.exe --creatures --no-save` in the portable folder.
+Zero means the pack loaded. A missing file uses its embedded version. If the entity definitions or their script bindings fail validation, a normal launch shows a warning and uses the embedded definitions and scripts. Use a temporary run to experiment with edits. Launch `expedition.bat --creatures --no-save` from source or `.\Expedition.exe --creatures --no-save` in the portable folder.
 
 ## Add a creature
 
@@ -50,7 +50,11 @@ For a **dash**, replace the attack object with the following.
 {"type":"dash","speed":82,"ticks":30,"aimed":false,"lift":12,"smash":true}
 ```
 
-Use speed 1–120 and duration 1–300 ticks. Set `aimed` to true to follow the direction selected during windup. False charges horizontally. Optional `lift` adds upward velocity 0–90. Set `smash` for timber-breaking charges or `die` for a creature that dies on striking the miner. Both flags default to false. New steering algorithms, attack types and collision families require Rust code.
+Use speed 1–120 and duration 1–300 ticks. Set `aimed` to true to follow the direction selected during windup. False charges horizontally. Optional `lift` adds upward velocity 0–90. Set `smash` for timber-breaking charges or `die` for a creature that dies on striking the miner. Both flags default to false. New attack types and collision families require Rust code.
+
+### Creature tactics
+
+Add `"brain": "seed_dance"` to a flying creature to try the Bloom seeder's spacing and evasive movement. The Rime ram uses `ram_rush` for ground movement. These functions live in `expedition.rhai`. Omit the field for built-in tactics. An attached brain decides when to request an attack. Range, line of sight, windup and cooldown still apply. See [Expedition scripts](SCRIPTING.md#expedition-scripts) for the available inputs and actions.
 
 ## Build a prop or machine
 

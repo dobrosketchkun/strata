@@ -73,6 +73,8 @@ struct State {
     shockwaves: Vec<(V, f32)>,
     bodies: Vec<Body>,
     wildlife: monsters::Wildlife,
+    #[serde(default)]
+    powers: powers::Powers,
     health: i32,
     grace: u16,
     hurt_flash: u8,
@@ -137,6 +139,7 @@ impl State {
             shockwaves: w.shockwaves.clone(),
             bodies,
             wildlife: g.wildlife.clone(),
+            powers: g.powers.clone(),
             health: g.health,
             grace: g.grace,
             hurt_flash: g.hurt_flash,
@@ -173,6 +176,7 @@ impl State {
                 .boot
                 .is_some_and(|(d, t, _)| !speed(d) || t > self.tick)
             || !self.wildlife.valid()
+            || !self.powers.valid()
             || self
                 .params
                 .iter()
@@ -264,6 +268,7 @@ impl State {
         g.cooldown = self.cooldown;
         g.boot = self.boot;
         g.wildlife = self.wildlife;
+        g.powers = self.powers;
         g.frozen_heat = self.frozen_heat;
         let w = &mut g.world;
         w.cells = active.cells;
@@ -425,6 +430,16 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
                 "Restore the {} function in behaviors.rhai for this expedition.",
                 script.name
             ),
+        ));
+    }
+    if let Some(name) = state
+        .powers
+        .missing()
+        .or_else(|| state.wildlife.missing_brain())
+    {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            format!("Restore {name} in the Expedition pack to open this save."),
         ));
     }
     if !state.wildlife.known_creatures() {
@@ -833,12 +848,51 @@ mod tests {
     }
 
     #[test]
+    fn powers_and_dormant_brains_resume_without_replaying_events() {
+        let mut g = Mine::new(37);
+        g.powers.equip("vault").unwrap();
+        g.powers.toggle("snowfall").unwrap();
+        g.advance(Input {
+            aim: Some(g.pos + V::X * 30.),
+            ..Default::default()
+        });
+        let mut m = Monster::spawn(
+            crate::entities::catalog().get("Seeder").unwrap(),
+            g.pos - g.origin,
+        );
+        let brain = m.brain.as_mut().unwrap();
+        brain.state = 912;
+        brain.timer = 47;
+        g.wildlife.mobs.push(m);
+        g.travel(Region::Caldera);
+        let mut bytes = Vec::new();
+        write_archive(&g, &mut bytes).unwrap();
+        let mut restored = read_archive(&bytes[..], 37).unwrap();
+        assert_eq!(restored.powers.equipped().unwrap().timer, 60);
+        assert!(restored.powers.active("snowfall"));
+        restored.home();
+        let brain = restored
+            .wildlife
+            .mobs
+            .iter_mut()
+            .filter_map(|m| m.brain.as_mut())
+            .find(|s| s.state == 912)
+            .unwrap();
+        assert_eq!(brain.timer, 47);
+        brain.name = "unknown_ai".into();
+        restored.travel(Region::Caldera);
+        bytes.clear();
+        write_archive(&restored, &mut bytes).unwrap();
+        assert!(matches!(read_archive(&bytes[..],37),Err(e) if e.kind()==ErrorKind::Unsupported));
+    }
+    #[test]
     fn classic_checkpoint_without_pack_table_loads() {
         let mut bytes = Vec::new();
         let g = Mine::new(37);
         let state = State::capture(&g, vec![]);
         let mut old = serde_json::to_value(state).unwrap();
         old.as_object_mut().unwrap().remove("material_keys");
+        old.as_object_mut().unwrap().remove("powers");
         bytes.extend(MAGIC);
         bytes.extend(VERSION.to_le_bytes());
         write_block(
@@ -849,6 +903,8 @@ mod tests {
         write_block(&mut bytes, &Page::encode(&g.world.cells, &g.world.p)).unwrap();
         let restored = read_archive(&bytes[..], 37).unwrap();
         assert_eq!(restored.world.p.len(), g.world.p.len());
+        assert!(restored.powers.equipped().is_none());
+        assert!(!restored.powers.active("snowfall"));
     }
 
     #[test]

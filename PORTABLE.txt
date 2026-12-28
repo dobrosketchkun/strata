@@ -18,6 +18,9 @@ button to fly. Left-click to blast. Use Kick near a crate or hanging weight.
 The Field kit has materials, destinations and designs from the Lab.
 Click Place creatures, use the arrows, click open space, then click Done.
 Choose Prefabs to place a Frost capsule. Kick it to arm it.
+Choose Powers to equip Frost jet, Ember drill or Vault. Aim and hold
+left click. Click Blast to switch back. Toggle world events independently.
+Try Cave dust with Ember drill underground or Frost jet over water.
 Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
@@ -49,6 +52,9 @@ Try experiment 23, Signal works. Click Editor, then Script. Pick a
 function and click a rigid part to attach it. Edit asset-pack/behaviors.rhai
 and click Reload. Test runs a copy. See SCRIPTING.md for a snow cannon
 example. In Expedition, place a Fuse crate from Field kit, then kick it.
+Edit asset-pack/expedition.rhai for creature tactics, powers and events.
+Register powers and events in asset-pack/expedition.json. Restart to load
+the changes. SCRIPTING.md includes a Sand fan example.
 
 PORTABLE FILES
 Settings, saves and Workshop designs live beside the executables in

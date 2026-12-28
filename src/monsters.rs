@@ -1,3 +1,4 @@
+use crate::engine::script::{self, Effect, Instance, Role, Signals};
 use crate::entities::{catalog, Attack, Creature};
 use crate::{
     fluid::{Box2, Kind, Particle, LIMIT},
@@ -79,6 +80,8 @@ pub enum Motion {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Monster {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brain: Option<Instance>,
     #[serde(default)]
     pub(crate) animation: (Motion, u32),
     pub kind: Species,
@@ -156,6 +159,10 @@ impl Monster {
         let kind = def.skin;
         Self {
             template: def.id.clone(),
+            brain: def
+                .brain
+                .as_ref()
+                .map(|n| Instance::new(n).expect("validated creature brain")),
             animation: (Motion::Idle, (pos.x + pos.y) as u32 % 60),
             kind,
             pos,
@@ -404,6 +411,55 @@ impl Monster {
         }
         let chasing = self.alert > 0;
         let goal = if chasing { self.last_seen } else { self.home };
+        let reach = !matches!(profile.attack, Attack::Dash { smash: true, .. }) || d.y.abs() < 10.;
+        let ready = sees
+            && distance < profile.range
+            && reach
+            && self.cooldown == 0
+            && (self.grounded || profile.flies)
+            && self.stun == 0
+            && self.windup == 0
+            && self.dash == 0;
+        // Older worlds have no stored instance. Adopt the current definition on first use.
+        if self.brain.is_none() {
+            if let Some(name) = &profile.brain {
+                self.brain = Instance::new(name).ok();
+            }
+        }
+        let mut steer = None;
+        let mut attack = true;
+        if let Some(brain) = &mut self.brain {
+            let signals = Signals {
+                delta: goal - self.pos,
+                health: self.hp,
+                grounded: self.grounded,
+                visible: sees,
+                ready,
+                tick: w.tick,
+                ..Signals::default()
+            };
+            let actions = catalog().rules.director.run(Role::Creature, brain, signals);
+            // A faulty brain falls back to normal steering and attacks.
+            attack = brain.fault.is_some();
+            for action in actions {
+                match action {
+                    Effect::Steer(vel) => steer = Some(vel),
+                    Effect::Attack => attack = true,
+                    Effect::Emit(kind, n, offset, vel) => script::spray(
+                        w,
+                        solids::Pose {
+                            pos: self.pos,
+                            ..Default::default()
+                        },
+                        kind,
+                        n,
+                        offset,
+                        vel,
+                    ),
+                    _ => unreachable!("unsupported creature command"),
+                }
+            }
+        }
         if self.stun > 0 {
             self.vel.x *= 0.94;
         } else if self.windup > 0 {
@@ -420,21 +476,21 @@ impl Monster {
             if (goal.x - self.pos.x).abs() > 0.5 {
                 self.facing = (goal.x - self.pos.x).signum()
             }
-            let reach = if matches!(profile.attack, Attack::Dash { smash: true, .. }) {
-                d.y.abs() < 10.
-            } else {
-                true
-            };
-            if sees
-                && distance < profile.range
-                && reach
-                && self.cooldown == 0
-                && (self.grounded || self.profile().flies)
-            {
+            if ready && attack {
                 self.windup = profile.windup;
                 self.aim = d.normalize_or_zero();
             }
-            if self.profile().flies {
+            if let Some(desired) = steer {
+                if profile.flies {
+                    self.vel = self.vel.lerp(desired.clamp_length_max(profile.speed), 0.2);
+                } else {
+                    self.vel.x +=
+                        (desired.x.clamp(-profile.speed, profile.speed) - self.vel.x) * 0.3;
+                    if self.grounded && desired.y < 0. {
+                        self.vel.y = desired.y.max(-70.);
+                    }
+                }
+            } else if profile.flies {
                 let offset = if !chasing {
                     v(5. * self.phase.cos(), 3. * self.phase.sin())
                 } else if profile.ranged() {
@@ -508,6 +564,14 @@ impl Monster {
     }
 }
 impl Wildlife {
+    pub(crate) fn missing_brain(&self) -> Option<&str> {
+        self.mobs
+            .iter()
+            .chain(self.frozen.values().flatten())
+            .filter_map(|m| m.brain.as_ref())
+            .find(|s| !catalog().rules.director.contains(&s.name))
+            .map(|s| s.name.as_str())
+    }
     pub(crate) fn known_creatures(&self) -> bool {
         self.mobs
             .iter()
@@ -520,6 +584,7 @@ impl Wildlife {
     pub(crate) fn valid(&self) -> bool {
         let valid_mob = |m: &Monster| {
             (1..=1000).contains(&m.hp)
+                && m.brain.as_ref().is_none_or(Instance::valid)
                 && [m.pos, m.home, m.last_seen]
                     .iter()
                     .all(|p| p.abs().max_element() <= 20_000_000. && p.is_finite())
@@ -862,6 +927,41 @@ mod tests {
         let mut w = World::new((64, 64), 37);
         ram.remains(&mut w);
         assert_eq!(w.p.iter().filter(|q| q.kind == Kind::Frost).count(), 30);
+    }
+    #[test]
+    fn scripted_hunters_respect_cover_and_normal_attack_timing() {
+        for name in ["Seeder", "RimeRam"] {
+            let def = catalog().get(name).unwrap();
+            let mut w = World::new((120, 90), 37);
+            w.rect(0, 60, 120, 30, ROCK);
+            w.rect(55, 0, 4, 60, ROCK);
+            let mut m = Monster::spawn(def, v(40., 60. - def.skin.half().y));
+            m.grounded = true;
+            m.cooldown = 0;
+            let player = v(75., 55.);
+            let mut shots = vec![];
+            let mut events = vec![];
+            m.update(&mut w, player, &mut shots, &mut events);
+            assert_eq!(m.windup, 0);
+            w.rect(55, 0, 4, 60, AIR);
+            m.update(&mut w, player, &mut shots, &mut events);
+            assert_eq!(m.windup, def.windup);
+            assert!(events.is_empty());
+            if name == "RimeRam" {
+                assert!(w.p.iter().any(|q| q.kind == Kind::Frost));
+            }
+            for _ in 0..def.windup {
+                m.update(&mut w, player, &mut shots, &mut events);
+            }
+            assert_eq!(events.len(), 1);
+            assert_eq!(m.cooldown, def.cooldown);
+            if name == "Seeder" {
+                assert_eq!(shots.len(), 5);
+            } else {
+                assert!(m.dash > 0);
+            }
+            assert!(m.brain.as_ref().unwrap().fault.is_none());
+        }
     }
     #[test]
     fn all_attack_patterns() {

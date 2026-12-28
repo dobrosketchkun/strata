@@ -29,6 +29,8 @@ try {
     Copy-Item -LiteralPath "assets/creatures.json" -Destination "$out/asset-pack/creatures.json"
     Copy-Item -LiteralPath "assets/prefabs.json" -Destination "$out/asset-pack/prefabs.json"
     Copy-Item -LiteralPath "assets/behaviors.rhai" -Destination "$out/asset-pack/behaviors.rhai"
+    Copy-Item -LiteralPath "assets/expedition.json" -Destination "$out/asset-pack/expedition.json"
+    Copy-Item -LiteralPath "assets/expedition.rhai" -Destination "$out/asset-pack/expedition.rhai"
     $registry = Get-Content -LiteralPath 'assets/registry.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($creature in $registry.creatures.PSObject.Properties) {
         $creature.Value.PSObject.Properties.Remove('attack')

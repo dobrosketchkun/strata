@@ -9,6 +9,7 @@ use macroquad::prelude::*;
 mod editor;
 mod log;
 mod performance;
+mod powers;
 mod progress;
 mod sample;
 mod settings;
@@ -91,6 +92,14 @@ pub fn init() {
             std::process::exit(1);
         }
         println!("Scripts   {}", pack.scripts().names().join(", "));
+        for c in &pack.creatures {
+            if let Some(brain) = &c.brain {
+                println!("AI   {}   {brain}", c.id);
+            }
+        }
+        for a in pack.rules.abilities.iter().chain(&pack.rules.events) {
+            println!("{}   {}", a.name, a.script);
+        }
         println!(
             "{} creatures, {} prefabs",
             pack.creatures.len(),
@@ -593,6 +602,7 @@ fn field_kit(
     tool: &mut usize,
     progress: &mut progress::Progress,
     shelf: &mut sample::Shelf,
+    powers: &mut powers::Panel,
 ) -> bool {
     use crate::regions::{Region, REGIONS};
     draw_rectangle(0., 0., 1152., 648., color(0x060e19).with_alpha(0.74));
@@ -630,29 +640,41 @@ fn field_kit(
     }
     text(guide, 132., 181., 16, DIM);
     panel(Rect::new(132., 209., 888., 1.), LINE);
-    text("Materials and tools", 132., 219., 20, LIGHT);
-    text(
-        "Select a tool, then hold left click in the world.",
-        333.,
-        222.,
-        16,
-        DIM,
-    );
     let extras = engine::materials::registry().extras();
-    if !extras.is_empty() {
-        for (i, label) in ["Standard", "Pack"].into_iter().enumerate() {
-            if button(
-                Rect::new(795. + i as f32 * 114., 214., 111., 33.),
-                label,
-                shelf.open == (i == 1),
-                mouse,
-            ) {
-                shelf.open = i == 1;
-            }
+    for (i, label) in ["Standard", "Pack", "Powers"].into_iter().enumerate() {
+        if i == 1 && extras.is_empty() {
+            continue;
+        }
+        if button(
+            Rect::new(681. + i as f32 * 114., 214., 111., 33.),
+            label,
+            [!shelf.open && !powers.open, shelf.open, powers.open][i],
+            mouse,
+        ) {
+            shelf.open = i == 1;
+            powers.open = i == 2;
         }
     }
+    if powers.open {
+        text("Expedition powers", 132., 219., 20, TEAL);
+        return powers.draw(g, mouse, tool);
+    }
+    text("Materials and tools", 132., 219., 20, LIGHT);
+    if !shelf.open || extras.len() <= 12 {
+        text(
+            "Select a tool, then hold left click in the world.",
+            333.,
+            222.,
+            16,
+            DIM,
+        );
+    }
     if shelf.open {
-        return shelf.draw(mouse, tool, extras.len());
+        let picked = shelf.draw(mouse, tool, extras.len());
+        if picked {
+            g.powers.clear();
+        }
+        return picked;
     }
     let mut hovered = *tool;
     for (n, k) in FIELD_TOOLS.into_iter().enumerate() {
@@ -662,7 +684,8 @@ fn field_kit(
             141.,
             41.,
         );
-        if tool_button(r, k, *tool == k, mouse) {
+        if tool_button(r, k, *tool == k && g.powers.equipped().is_none(), mouse) {
+            g.powers.clear();
             *tool = k;
             return true;
         }
@@ -712,8 +735,10 @@ pub async fn expedition(seed: u32) {
     let mut kick_mode = false;
     let mut kick = None;
     let mut attacking = false;
-    let mut kit = arg("--kit");
+    let mut kit = arg("--kit") || arg("--powers");
+    let mut powers = powers::Panel::new(arg("--powers"));
     let mut shelf = sample::Shelf::new();
+    shelf.open &= !powers.open;
     let mut tool = 6usize;
     let mut paint_at = 0;
     let mut timber_stroke = false;
@@ -874,11 +899,16 @@ pub async fn expedition(seed: u32) {
         }
         if button(
             Rect::new(737., 662., 94., 39.),
-            if tool != 6 { "Blast" } else { "Kick" },
+            if tool != 6 || g.powers.equipped().is_some() {
+                "Blast"
+            } else {
+                "Kick"
+            },
             kick_mode,
             m,
         ) {
-            kick_mode = tool == 6 && !kick_mode;
+            kick_mode = tool == 6 && g.powers.equipped().is_none() && !kick_mode;
+            g.powers.clear();
             tool = 6;
             kick = None;
             queued = None;
@@ -991,7 +1021,7 @@ pub async fn expedition(seed: u32) {
                 g.home()
             }
         }
-        if kit && field_kit(&mut g, m, &mut tool, &mut progress, &mut shelf) {
+        if kit && field_kit(&mut g, m, &mut tool, &mut progress, &mut shelf, &mut powers) {
             kit = false;
             kick_mode = false;
             paint_at = 0;
@@ -1000,6 +1030,7 @@ pub async fn expedition(seed: u32) {
         }
         let creatures = kit
             && !shelf.open
+            && !powers.open
             && button(
                 Rect::new(802., 495., 216., 41.),
                 "Place creatures",
@@ -1008,6 +1039,7 @@ pub async fn expedition(seed: u32) {
             );
         if kit
             && !shelf.open
+            && !powers.open
             && (creatures || button(Rect::new(579., 495., 216., 41.), "Prefabs", false, m))
         {
             kit = false;
@@ -1046,7 +1078,14 @@ pub async fn expedition(seed: u32) {
             tool_name(tool)
         );
         let pause_hint;
-        let script_fault = gameplay::fault(&g.world);
+        let script_fault = g.script_fault();
+        let ability_hint = g.powers.selected().zip(g.powers.equipped()).map(|(a, s)| {
+            if s.timer > 0 {
+                format!("{}    /    {:.1} s", a.name, s.timer as f32 / 60.)
+            } else {
+                format!("Left   {}     /     Ready", a.name)
+            }
+        });
         fit(
             if PACK_WARNING.get().is_some() {
                 "Pack error   /   Bundled defaults in use"
@@ -1061,6 +1100,8 @@ pub async fn expedition(seed: u32) {
                 "Simulation capacity reached"
             } else if kick_mode {
                 "Left  Kick nearby object or enemy     Click Kick to switch back to Blast"
+            } else if let Some(hint) = &ability_hint {
+                hint
             } else if tool != 6 {
                 &brush_hint
             } else {
@@ -1084,7 +1125,13 @@ pub async fn expedition(seed: u32) {
         }
         if !inside {
             fit(
-                if kick_mode { "Kick" } else { tool_name(tool) },
+                if kick_mode {
+                    "Kick"
+                } else if let Some(a) = g.powers.selected() {
+                    &a.name
+                } else {
+                    tool_name(tool)
+                },
                 Rect::new(571., 656., 157., 27.),
                 17,
                 TEAL,

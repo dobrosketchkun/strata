@@ -75,6 +75,7 @@ pub struct Creature {
     #[serde(default)]
     pub burst: u8,
     pub attack: Attack,
+    pub brain: Option<String>,
     #[serde(default, deserialize_with = "tint")]
     pub tint: Option<u32>,
     #[serde(skip)]
@@ -148,6 +149,7 @@ struct File {
     regions: HashMap<String, Vec<String>>,
 }
 pub struct Catalog {
+    pub rules: crate::powers::Rules,
     scripts: RwLock<Program>,
     pub creatures: Vec<Creature>,
     pub prefabs: Vec<prefab::Prefab>,
@@ -194,6 +196,21 @@ impl Catalog {
         Self::with_scripts(actors, plans, SCRIPTS)
     }
     pub fn with_scripts(actors: &str, plans: &str, source: &str) -> Result<Self, String> {
+        Self::with_pack(
+            actors,
+            plans,
+            source,
+            crate::powers::BOOK,
+            crate::powers::SOURCE,
+        )
+    }
+    fn with_pack(
+        actors: &str,
+        plans: &str,
+        source: &str,
+        book: &str,
+        game: &str,
+    ) -> Result<Self, String> {
         let File {
             version,
             mut creatures,
@@ -242,7 +259,9 @@ impl Catalog {
         let prefabs = prefab::compile(plans).map_err(|e| format!("prefabs.json: {e}"))?;
         let scripts =
             Self::compile_scripts(source, prefabs.iter().flat_map(|p| p.blueprint.scripts()))?;
+        let rules = crate::powers::Rules::load(book, game, &creatures)?;
         Ok(Self {
+            rules,
             scripts: RwLock::new(scripts),
             creatures,
             prefabs,
@@ -275,10 +294,14 @@ pub fn load(root: &Path) -> Result<(), String> {
     let actors = read("creatures.json", CREATURES)?;
     let plans = read("prefabs.json", PLANS)?;
     let source = read("behaviors.rhai", SCRIPTS)?;
-    let pack = Catalog::with_scripts(
+    let book = read("expedition.json", crate::powers::BOOK)?;
+    let game = read("expedition.rhai", crate::powers::SOURCE)?;
+    let pack = Catalog::with_pack(
         actors.trim_start_matches('\u{feff}'),
         plans.trim_start_matches('\u{feff}'),
         source.trim_start_matches('\u{feff}'),
+        book.trim_start_matches('\u{feff}'),
+        game.trim_start_matches('\u{feff}'),
     )?;
     ACTIVE
         .set(pack)

@@ -1,4 +1,8 @@
-# Script a machine in Strata
+# Scripting in Strata
+
+For creature tactics, player abilities and world events, jump to [Expedition scripts](#expedition-scripts).
+
+## Script a machine
 
 Open **Matter Lab → 23 · Signal works**. The left pump pours water onto a sensor. After 45 more simulation ticks the sensor drops the gate. In the middle, a fountain changes direction every second. On the right, the hammer strikes a plate and lights two flares.
 
@@ -75,4 +79,70 @@ Zero means the checks passed. Use **Test** for timing, interactions and branches
 - Each function call allows 1,000 operations, eight call levels and four actions. Up to 64 active bodies run scripts per tick. Extra instances stop with a warning. Source files can contain up to 64 functions and 64 KiB. Use function names of up to 40 ASCII letters, digits or underscores beginning with a letter or underscore.
 - The runtime exposes arithmetic, logic, iteration and the part interface. Use packs you trust. These limits guard against common mistakes. Scripts have no direct access to Rust world objects.
 - Dormant chunks freeze script clocks. Checkpoints and Workshop designs store the function name, age, state, timer and pending kick. Each copy has independent state. Restore missing functions before opening a saved world. Scripts end when their part breaks into fragments.
-- This interface currently covers rigid parts and props. Creature steering and new physics rules still require Rust.
+
+## Expedition scripts
+
+Open **Field kit → Powers**. Switch on **Cave dust**, then click **Ember drill**. Aim at a wall underground and hold left click. The drill cuts into the first obstacle and sprays fire. Sand falls above the miner after each blast. Click **Blast** on the bottom bar to return to the ordinary weapon. The event stays on until you switch it off in Powers.
+
+### Add a Sand fan
+
+Use the portable `asset-pack` directory. From source, copy `assets/expedition.rhai` and `assets/expedition.json` into `asset-pack` beside the launchers first. Append this function to `expedition.rhai`.
+
+```rhai
+fn sand_fan() {
+    this.jet("Sand", 16, 78);
+    this.timer = 9;
+}
+```
+
+In `expedition.json`, add a comma after the last entry of `abilities`, then insert this object before the closing bracket.
+
+```json
+{"name":"Sand fan", "script":"sand_fan", "hint":"Throw sixteen grains toward the pointer every nine ticks."}
+```
+
+Restart Expedition after editing these files. From source, run `expedition.bat --check-scripts` and then `expedition.bat --powers --no-save`. In the portable folder use PowerShell.
+
+```powershell
+& '.\Expedition.exe' --check-scripts | Out-Host
+& '.\Expedition.exe' --powers --no-save
+```
+
+Click the right arrow next to **Abilities** to find **Sand fan** on page two. Equip it and fire over an open pool. The sand should sink. Solid cells can block the nozzle.
+
+### Bind a function
+
+- **Abilities** run when the miner aims and the cooldown reaches zero. Set `this.timer` to the delay between casts in ticks. Every ability cools down independently, even while unequipped. Holding left click repeats the cast. An unset timer permits a cast every tick.
+- **World events** run once per simulation tick after combat while enabled and the miner is alive. Add entries to `events` using the same fields as abilities. Events see the same inputs before their actions run in activation order. Switching an event off discards its state.
+- **Creature brains** run once per active creature update. Set `"brain": "seed_dance"` on a creature in `creatures.json` to try evasive flight. The script chooses when to request an attack. Without a steering request the creature uses its ordinary movement. Leaving out the brain gives built-in attack decisions too.
+
+Use version 1 of `expedition.json`. Each list supports up to 24 entries with unique function names within the list. Display names allow 22 characters and hints allow 90. The engine checks each binding with two sets of sample inputs at startup. Exercise later branches in a temporary world.
+
+### Inputs and actions
+
+Each instance has its own writable `this.state` and nonnegative `this.timer`. For creatures and events the timer decreases by one before each call until it reaches zero. Check it in the script when you want a delay. `this.age` counts successful calls, so for abilities it counts casts. `this.tick` is the world clock. There are 60 simulation ticks per second.
+
+| Available to | Additional fields on `this` |
+| --- | --- |
+| All | `health` and `grounded` refer to the creature for a brain and the miner otherwise. |
+| Brains and abilities | `dx`, `dy` and `distance` describe the target relative to the actor's center in whole cells. Abilities target the pointer. Creatures target the miner, the last sighting or home. |
+| Brains | `visible` reports sight of the miner. `ready` includes sight, range, movement state and attack cooldown. |
+| Abilities and events | `region` is one of `"Pines"`, `"Sump"`, `"Rime"`, `"Bloom"` or `"Caldera"`. |
+| Events | `entered` is true on the first tracked tick or a change of biome. `blasts` counts blast events this tick. `kills` counts creature deaths and `hurt` counts miner health lost during the wildlife update. |
+
+Offsets and speeds use world axes, positive right and down. Speeds are in cells per second, with each component limited to ±120.
+
+| Available to | Example | Effect |
+| --- | --- | --- |
+| All | `this.emit("Glow", 8, 0, -8, 0, -20)` | Emit 1–32 particles at an offset within ±48 cells of the actor's center, with the given velocity. |
+| Brains | `this.steer(20, -35)` | Request movement within the creature's speed limit. Ground creatures can jump with negative Y while grounded, up to 70 cells per second. |
+| Brains | `this.attack()` | Begin the configured windup if ready. Attacks retain their usual timing and collision rules. |
+| Abilities | `this.jet("Frost", 14, 100)` | Spray 1–32 particles along the aim direction. |
+| Abilities | `this.strike(7)` | Blast the first obstruction or the aim point with a radius of 1–20 cells. |
+| Abilities | `this.boost(82, -105)` | Launch the miner. Gravity and collisions continue during 12 ticks of momentum before movement controls resume. |
+| Abilities and events | `this.heal(12)` | Restore 1–100 health, capped at 100. |
+| Abilities and events | `this.guard(32)` | Grant damage protection for 1–300 ticks, keeping any longer protection already in effect. |
+
+The operation and action limits above apply to each call. A failed call loses its pending actions and state changes. That instance stops and a creature falls back to its built-in tactics. Fix the file and restart. New types of attacks and physics rules still require Rust.
+
+Checkpoints keep equipped and previously used abilities, cooldowns, enabled events and creature brain state, including dormant creatures. Keep the named functions and power entries with your saves. A missing binding can prevent loading. Older checkpoints start with Blast and events off. Creatures without a saved brain adopt the current definition on their next update.

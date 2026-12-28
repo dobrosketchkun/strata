@@ -25,17 +25,26 @@ In Expedition, open **Field kit → Place creatures**. Choose a creature with th
 
 In Matter Lab, pick **22 · Payload range** to run three machines together. The Editor library also offers each design separately. Edit [creatures.json](assets/creatures.json) and [prefabs.json](assets/prefabs.json) through an asset pack to define new variants, attacks, props and structures. See the [authoring guide](ENTITIES.md) for examples and save compatibility. Validate with `run.bat --check-entities`.
 
-## Script a machine
+## Scripting
+
+### Script a machine
 
 Open **Matter Lab → 23 · Signal works**, then **Editor → Script**. Choose a function and click a rigid body. Use **Test** to see how it responds to nearby water, collisions, timers and links. In Expedition, open **Field kit → Prefabs**, place a **Fuse crate**, then kick it and move away.
 
 The portable ZIP includes `asset-pack/behaviors.rhai`. From source, copy [the bundled functions](assets/behaviors.rhai) there. Edit the file, click **Reload** in the Script panel and try the change. Existing timers and state survive reload. See the [scripting guide](SCRIPTING.md) for the API, limits and a snow cannon example.
 
+### Expedition powers
+
+In Expedition, open **Field kit → Powers**. Turn on **Cave dust**, equip **Ember drill** and fire into a wall underground. Try **Frost jet** on a pool or **Vault** to leap over an enemy. Hold left click to repeat when ready. Click **Blast** to switch back. **Snowfall**, **Cave dust** and **Harvest** can run together. All three start off.
+
+Edit [expedition.rhai](assets/expedition.rhai) for the actions and [expedition.json](assets/expedition.json) for the menu. The Bloom seeder and Rime ram use functions from the same file. See [Expedition scripts](SCRIPTING.md#expedition-scripts) to add an ability without rebuilding.
+
 | Try from source | Command |
 | --- | --- |
 | Open the editor with scripted parts labeled | `run.bat --scene 23 --scripts` |
 | Place scripted machines in a temporary expedition | `expedition.bat --scripts --no-save` |
-| Check script syntax, prefab references and sample inputs | `run.bat --check-scripts` |
+| Try abilities and world events in a temporary expedition | `expedition.bat --powers --no-save` |
+| Check script syntax, bindings and sample inputs | `run.bat --check-scripts` |
 
 ## Creature art and animation
 

@@ -39,7 +39,7 @@ impl Shelf {
         if pages > 1 {
             let page = self.focus / 12;
             if button(
-                Rect::new(682., 214., 106., 33.),
+                Rect::new(560., 214., 106., 33.),
                 &format!("{} / {}    >", page + 1, pages),
                 false,
                 m,

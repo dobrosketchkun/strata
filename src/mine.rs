@@ -155,6 +155,7 @@ pub struct Input {
 }
 pub struct Mine {
     pub world: World,
+    pub powers: powers::Powers,
     pub wildlife: monsters::Wildlife,
     pub health: i32,
     pub grace: u16,
@@ -191,6 +192,7 @@ impl Mine {
     fn empty(seed: u32) -> io::Result<Self> {
         Ok(Self {
             wildlife: Default::default(),
+            powers: Default::default(),
             health: 100,
             grace: 0,
             hurt_flash: 0,
@@ -244,6 +246,7 @@ impl Mine {
             self.boot = None;
             self.tracer = None;
             self.cooldown = 0;
+            self.powers.boost_ticks = 0;
             self.camera = self.pos - v(0., 13.);
             self.vel = V::ZERO
         }
@@ -448,7 +451,11 @@ impl Mine {
     fn movement(&mut self, input: Input) {
         self.center();
         self.thrust = self.hover || input.lift || input.fly.is_some();
-        if let Some(goal) = input.fly {
+        if self.powers.boost_ticks > 0 {
+            // Preserve the launch through hover braking. Use the ordinary collision sweep.
+            self.powers.boost_ticks -= 1;
+            self.vel.y = (self.vel.y + 2.9).min(120.);
+        } else if let Some(goal) = input.fly {
             let d = goal - self.pos + v(0., 5.);
             self.vel = self.vel.lerp((d * 5.).clamp_length_max(60.), 0.24)
         } else {
@@ -551,6 +558,10 @@ impl Mine {
         }
     }
     pub fn shoot(&mut self, target: V) {
+        self.strike(target, 10.);
+        self.cooldown = 13;
+    }
+    pub(crate) fn strike(&mut self, target: V, radius: f32) {
         let p = self.pos - v(0., 5.) - self.origin;
         let d = target - self.origin - p;
         let n = (d.length() * 2.).ceil().max(1.) as usize;
@@ -564,9 +575,8 @@ impl Mine {
                 break;
             }
         }
-        self.world.cut(hit, 10., Tool::Blast);
+        self.world.cut(hit, radius, Tool::Blast);
         self.tracer = Some((p + self.origin, hit + self.origin, self.world.tick));
-        self.cooldown = 13
     }
     pub fn advance(&mut self, input: Input) {
         if self.health == 0 {
@@ -582,18 +592,25 @@ impl Mine {
         {
             self.boot = None
         }
+        let equipped = self.powers.equipped().is_some();
+        self.cast(if input.kick.is_none() {
+            input.aim
+        } else {
+            None
+        });
         if let Some(t) = input.kick {
             if self.boot.is_none() {
                 self.kick(t);
             }
         } else if let Some(t) = input.aim {
-            if self.cooldown == 0 {
+            if self.cooldown == 0 && !equipped {
                 self.shoot(t)
             }
         }
         let player = self.pos - self.origin - v(0., 5.);
         self.wildlife.colliders(&mut self.world);
         gameplay::advance(&mut self.world, Some((player, self.vel)));
+        let (kills, hp) = (self.wildlife.kills, self.health);
         if let Some((damage, push)) = self.wildlife.tick(&mut self.world, player) {
             if self.grace == 0 {
                 self.health = (self.health - damage).max(0);
@@ -602,6 +619,7 @@ impl Mine {
                 self.vel += push;
             }
         }
+        self.world_events(kills, hp);
     }
 }
 fn place(cells: &mut [u8], page: &Page, offset: V) {

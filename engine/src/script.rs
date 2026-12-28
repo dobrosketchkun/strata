@@ -4,6 +4,8 @@ use crate::{fluid::LIMIT, solids::Pose, *};
 use rhai::packages::{ArithmeticPackage, BasicIteratorPackage, LogicPackage, Package};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, Scope, AST};
 use serde::{Deserialize, Serialize};
+mod actors;
+pub use actors::{Director, Effect, Role, Signals};
 
 const MAX_ACTIVE: usize = 64;
 type ResultRhai<T> = Result<T, Box<EvalAltResult>>;
@@ -73,6 +75,27 @@ fn material(name: &str) -> ResultRhai<Kind> {
         .get(name)
         .ok_or_else(|| format!("Unknown material {name}").into())
 }
+fn emission(
+    name: &str,
+    count: i64,
+    x: i64,
+    y: i64,
+    vx: i64,
+    vy: i64,
+) -> ResultRhai<(Kind, usize, V, V)> {
+    if !(1..=32).contains(&count)
+        || [x, y].iter().any(|n| n.unsigned_abs() > 48)
+        || [vx, vy].iter().any(|n| n.unsigned_abs() > 120)
+    {
+        return Err("Invalid particle count, offset or velocity".into());
+    }
+    Ok((
+        material(name)?,
+        count as usize,
+        v(x as f32, y as f32),
+        v(vx as f32, vy as f32),
+    ))
+}
 impl Frame {
     fn queue(&mut self, a: Action) -> ResultRhai<()> {
         if self.actions.len() >= 4 {
@@ -82,18 +105,8 @@ impl Frame {
         Ok(())
     }
     fn emit(&mut self, name: &str, count: i64, x: i64, y: i64, vx: i64, vy: i64) -> ResultRhai<()> {
-        if !(1..=32).contains(&count)
-            || [x, y].iter().any(|n| n.unsigned_abs() > 48)
-            || [vx, vy].iter().any(|n| n.unsigned_abs() > 120)
-        {
-            return Err("Invalid particle count, offset or velocity".into());
-        }
-        self.queue(Action::Emit(
-            material(name)?,
-            count as usize,
-            v(x as f32, y as f32),
-            v(vx as f32, vy as f32),
-        ))
+        let (kind, n, offset, vel) = emission(name, count, x, y, vx, vy)?;
+        self.queue(Action::Emit(kind, n, offset, vel))
     }
     fn blast(&mut self, radius: i64) -> ResultRhai<()> {
         if !(1..=20).contains(&radius) {
@@ -139,6 +152,7 @@ impl Program {
         for name in ["eval", "print", "debug", "timestamp", "import", "export"] {
             engine.disable_symbol(name);
         }
+        actors::register(&mut engine);
         engine
             .register_type_with_name::<Frame>("Part")
             .register_get("age", |f: &mut Frame| f.age)
@@ -185,14 +199,17 @@ impl Program {
     pub fn contains(&self, name: &str) -> bool {
         self.names.iter().any(|s| s == name)
     }
-    fn run(&self, name: &str, frame: Frame) -> Result<Frame, String> {
-        let mut this = Dynamic::from(frame);
+    fn invoke(&self, name: &str, mut this: Dynamic) -> Result<Dynamic, String> {
         let options = CallFnOptions::new()
             .eval_ast(false)
             .bind_this_ptr(&mut this);
         self.engine
             .call_fn_with_options::<()>(options, &mut Scope::new(), &self.ast, name, ())
             .map_err(|e| e.to_string())?;
+        Ok(this)
+    }
+    fn run(&self, name: &str, frame: Frame) -> Result<Frame, String> {
+        let this = self.invoke(name, Dynamic::from(frame))?;
         let f = this.try_cast::<Frame>().ok_or("Cannot replace this")?;
         if f.timer < 0 {
             return Err("Negative timer".into());
@@ -316,19 +333,20 @@ fn deliver(w: &mut World, id: ObjectId, target: Option<ObjectId>, pose: Pose, ac
             });
         }
         Action::Blast(r) => w.cut(pose.pos, r, Tool::Blast),
-        Action::Emit(kind, n, offset, vel) => {
-            for i in 0..n {
-                if w.p.len() >= LIMIT {
-                    w.overflow = true;
-                    break;
-                }
-                let d = V::from_angle(i as f32 * 2.4) * (i as f32).sqrt() * 0.65;
-                let at = pose.pos + pose.rotate(offset + d);
-                if w.at(cell(at)) == AIR && !w.rigid.occupied(at) {
-                    w.add(at, kind);
-                    w.p.last_mut().unwrap().vel = pose.vel + pose.rotate(vel + d * 2.);
-                }
-            }
+        Action::Emit(kind, n, offset, vel) => spray(w, pose, kind, n, offset, vel),
+    }
+}
+pub fn spray(w: &mut World, pose: Pose, kind: Kind, n: usize, offset: V, vel: V) {
+    for i in 0..n {
+        if w.p.len() >= LIMIT {
+            w.overflow = true;
+            break;
+        }
+        let d = V::from_angle(i as f32 * 2.4) * (i as f32).sqrt() * 0.65;
+        let at = pose.pos + pose.rotate(offset + d);
+        if w.at(cell(at)) == AIR && !w.rigid.occupied(at) {
+            w.add(at, kind);
+            w.p.last_mut().unwrap().vel = pose.vel + pose.rotate(vel + d * 2.);
         }
     }
 }

@@ -68,7 +68,7 @@ Workshop JSON stores terrain, particles, axles, links and props. Include both th
 
 The engine's [prefab compiler](engine/src/prefab.rs) converts named shapes, materials and local release links into ordinary blueprints. Use `strata_engine::prefab::compile(json)` after installing the material registry. Kicks, chains, impact capsules and fracture run in the engine. The [desktop host](src/gameplay.rs) interprets release links on collision.
 
-The [entity catalog](src/entities.rs) resolves creatures, regional spawn lists and prefabs once at startup. Expedition owns creature steering and attack execution. The [pack guide](ENTITIES.md) covers the two files, their limits and how saved actors resolve their definitions.
+The [entity catalog](src/entities.rs) resolves creatures, regional spawn lists, prefabs and script bindings at startup. The [pack guide](ENTITIES.md) covers the files, their limits and how saved actors resolve their definitions.
 
 ## Gameplay API
 
@@ -87,6 +87,10 @@ The headless [script module](engine/src/script.rs) compiles a Rhai function libr
 Each function receives a snapshot of one body and its surroundings. The engine collects actions from successful calls, then delivers them in object ID order. The instance keeps its own age, state, countdown and kick flag. Suspending the piece freezes these fields. Fracture retires the script with its owner. Workshop copies receive independent state. A checkpoint stores function names and state, never executable code.
 
 The Lab compiles and checks a replacement library before swapping it in. Reload checks names required by prefabs, the active design and undo history. See the [scripting guide](SCRIPTING.md) for examples, runtime limits and error handling.
+
+For gameplay scripts, compile a [`script::Director`](engine/src/script/actors.rs), check each entry against its `Role` and keep one `Instance` per actor. Supply `Signals` to `run` and apply the returned `Effect` values in order. A failed call returns no effects and records the error on that instance. The host controls scheduling and collision checks.
+
+[Expedition](src/powers.rs) casts abilities before physics, runs [creature decisions](src/monsters.rs) during wildlife updates and samples world events after combat. All enabled events receive the same observations before any of their effects run. Checkpoints store script names and state alongside the actors. The pack supplies the code on restart.
 
 ## Expedition saves
 
@@ -201,6 +205,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 7 | **Material packs.** Physics, contact reactions and thermal transitions can be edited in JSON. | Add a grain and a reaction, try them in both previews, then reorder the pack and recover the material in a saved dormant chunk. |
 | 8 | **Creatures and prefabs.** Edit attacks, regional populations, destructible parts, switches and prop payloads in JSON. | Place two copies of a machine, release one and check that the other stays pinned. Reload an expedition containing a custom creature and an armed charge. |
 | 9 | **Scripted machines.** Attach Rhai functions to rigid bodies in the Workshop or a prefab. | Edit a fountain without restarting, reject a bad reload, then save and resume a kicked fuse in an unloaded chunk. |
+| 10 | **Gameplay scripts.** Control creature tactics, player abilities and world events in Expedition. | Check that cover blocks attacks, switching tools preserves cooldowns and a dormant creature resumes its script after loading. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 
@@ -209,4 +214,4 @@ Compare [benchmark and stress runs](README.md#physics-and-verification) with the
 - Distant chunks freeze. Snapshot cost grows with the number of explored chunks and frozen objects. Saving and verifying still processes the entire archive. A large run can take longer to close.
 - A world has a 60,000-particle budget. Sustained overload can slow simulated time. Seeds control generation but do not guarantee bit-for-bit replay.
 - Steam rises, collides and condenses. A closed pressure vessel would require a gas pressure and heat model.
-- Most experiment layouts are Rust functions. Payload range and Signal works assemble ordinary and scripted prefabs respectively in file order. Creature steering and attack execution remain in Rust.
+- Most experiment layouts are Rust functions. Payload range and Signal works assemble ordinary and scripted prefabs respectively in file order. New attack types, collision rules and script actions require Rust.

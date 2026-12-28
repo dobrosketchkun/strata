@@ -204,6 +204,7 @@
     },
     {
       "id": "Seeder",
+      "brain": "seed_dance",
       "skin": "Wing",
       "name": "Bloom seeder",
       "tint": "a9eb52",
@@ -231,6 +232,7 @@
     },
     {
       "id": "RimeRam",
+      "brain": "ram_rush",
       "skin": "Ox",
       "name": "Rime ram",
       "tint": "68ddef",

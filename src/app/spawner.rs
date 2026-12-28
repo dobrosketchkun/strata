@@ -130,8 +130,12 @@ impl Picker {
         let motion = if def.flies { "Flying" } else { "Ground" };
         fit(
             &format!(
-                "{motion}    /    {} HP    /    {attack}    /    {} damage",
-                def.health, def.damage
+                "{motion}    /    {} HP    /    {attack}    /    {} damage{}",
+                def.health,
+                def.damage,
+                def.brain
+                    .as_ref()
+                    .map_or_else(String::new, |name| format!("    /    {name}"))
             ),
             Rect::new(374., 653., 630., 29.),
             18,

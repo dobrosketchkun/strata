@@ -14,6 +14,7 @@ pub mod gameplay;
 pub mod mine;
 pub mod monsters;
 mod perf;
+pub mod powers;
 pub mod props;
 pub mod regions;
 #[cfg(test)]

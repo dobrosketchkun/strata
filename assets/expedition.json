@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "abilities": [
+    {"name":"Frost jet", "script":"frost_jet", "hint":"Spray frost salt toward the pointer to freeze water."},
+    {"name":"Ember drill", "script":"ember_drill", "hint":"Blast the first obstacle and throw a jet of fire."},
+    {"name":"Vault", "script":"vault", "hint":"Leap toward the pointer and block damage for a moment."}
+  ],
+  "events": [
+    {"name":"Snowfall", "script":"snowfall", "hint":"Snow follows the miner. Flurries intensify in the Rime Caves."},
+    {"name":"Cave dust", "script":"cave_dust", "hint":"Underground blasts shake sand loose overhead."},
+    {"name":"Harvest", "script":"harvest", "hint":"A kill restores health and scatters glowing dust."}
+  ]
+}
