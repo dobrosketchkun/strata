@@ -3,6 +3,13 @@ STRATA    /    Windows x64
 Extract the whole Strata folder somewhere writable, such as Documents.
 Open either executable directly. Both previews run silently.
 
+STRATA STUDIO
+Open studio.bat to manage packs and switch between all four editors.
+Choose New project for a private copy of the built-in definitions.
+Pick a biome and click Playtest, or open an asset and try Play draft.
+Export pack writes eight definitions to a new folder under exports.
+See STUDIO.md for project folders, importing and disposable tests.
+
 MATTER LAB
 Pick an experiment on the right. Scroll for more. Select a material along
 the bottom and paint with the left mouse button. Right-drag to chisel.

@@ -99,7 +99,7 @@ impl Settings {
             draft: arg("--settings").then_some(live),
             lab,
             path,
-            temporary: arg("--capture"),
+            temporary: arg("--capture") || arg("--studio-task"),
             failed: false,
         }
     }

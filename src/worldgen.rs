@@ -430,6 +430,9 @@ pub fn load(root: &Path, choice: Option<&str>, seed: u32) -> Result<(), String> 
     if map.key != 0 {
         check_site(&map, seed, mine::START)?;
     }
+    install(map)
+}
+pub(crate) fn install(map: Map) -> Result<(), String> {
     MAP.set(Arc::new(map))
         .map_err(|_| "World already initialized".into())
 }

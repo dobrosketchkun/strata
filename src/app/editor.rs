@@ -13,7 +13,6 @@ const SAMPLES: [(&str, usize, Cell, Cell); 4] = [
     ("Watermill", 17, (0, 0), (320, 180)),
     ("Impact sluice", 19, (0, 0), (320, 180)),
 ];
-const FOLDER: &str = "workshop";
 
 fn save(dir: &Path, bp: &Blueprint) -> Result<PathBuf, String> {
     let data = bp.encode()?;
@@ -61,7 +60,7 @@ impl Library {
     }
     fn refresh(&mut self, focus: Option<&Path>) {
         let old = self.files.get(self.index).cloned();
-        self.files = fs::read_dir(FOLDER)
+        self.files = fs::read_dir(projects::workshop())
             .into_iter()
             .flatten()
             .flatten()
@@ -376,7 +375,7 @@ impl Editor {
         Ok(bp)
     }
     fn save(&mut self, bp: Blueprint) -> Result<(), String> {
-        let path = save(Path::new(FOLDER), &bp)?;
+        let path = save(projects::workshop(), &bp)?;
         self.library.refresh(Some(&path));
         self.message = format!("Saved {} in workshop", self.library.name());
         Ok(())

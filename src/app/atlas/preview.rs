@@ -21,7 +21,13 @@ pub(super) struct Preview {
     tex: Option<Texture2D>,
     pan: Option<(V, V)>,
 }
-fn render(map: &worldgen::Map, seed: u32, corner: Cell, size: Cell, bg: &Canvas) -> Canvas {
+pub(in crate::app) fn render(
+    map: &worldgen::Map,
+    seed: u32,
+    corner: Cell,
+    size: Cell,
+    bg: &Canvas,
+) -> Canvas {
     let x0 = (corner.0 - 1).div_euclid(CW);
     let y0 = (corner.1 - 1).div_euclid(CH);
     let nx = (corner.0 + size.0).div_euclid(CW) - x0 + 1;

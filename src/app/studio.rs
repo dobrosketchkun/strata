@@ -355,24 +355,46 @@ impl State {
     }
 }
 pub async fn run() {
+    edit(&mut projects::Nav::default()).await
+}
+pub(super) async fn edit(nav: &mut projects::Nav) {
     prevent_quit();
     let mut state = State {
-        tab: if arg("--props") {
+        tab: if arg("--props") || nav.page() == Some(projects::Page::Props) {
             2
-        } else if arg("--animation") {
+        } else if arg("--animation") || nav.page() == Some(projects::Page::Animation) {
             1
         } else {
             0
         },
+        actor: nav
+            .focus
+            .filter(|_| nav.page() != Some(projects::Page::Props))
+            .unwrap_or(0),
+        plan: nav
+            .focus
+            .filter(|_| nav.page() == Some(projects::Page::Props))
+            .unwrap_or(0),
         ..Default::default()
     };
     let mut pack = Pack::open(pack_dir());
     let mut frames = 0;
     loop {
-        let m = ui(v(1280., 800.));
+        let m = nav.mouse();
         match &mut pack {
             Ok(p) => {
-                if is_quit_requested() {
+                if nav.bar(
+                    m,
+                    state.dialog.is_some(),
+                    &[
+                        ("creatures.json", &p.docs[0]),
+                        ("registry.json", &p.docs[1]),
+                        ("prefabs.json", &p.docs[2]),
+                    ],
+                    None,
+                    None,
+                ) || is_quit_requested()
+                {
                     state.close(p)
                 }
                 if let Err(e) = state.draw(p, m) {

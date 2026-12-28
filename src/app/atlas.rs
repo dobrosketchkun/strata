@@ -7,7 +7,7 @@ use crate::worldgen::{
 use serde_json::{json, Value};
 mod inspector;
 mod paint;
-mod preview;
+pub(super) mod preview;
 use preview::Preview;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -521,12 +521,22 @@ impl Atlas {
     }
 }
 pub async fn run(seed: u32) {
+    edit(seed, &mut projects::Nav::default()).await
+}
+pub(super) async fn edit(seed: u32, nav: &mut projects::Nav) {
     prevent_quit();
     let choice = std::env::args().skip_while(|s| s != "--world").nth(1);
-    let mut editor = Draft::open(&pack_dir(), choice.as_deref()).map(|d| Atlas::new(d, seed));
+    let mut editor = Draft::open(&pack_dir(), nav.layout().or(choice.as_deref())).map(|mut d| {
+        if let Some(i) = nav.focus.filter(|i| *i < d.map.biomes.len()) {
+            d.select_biome(i)
+        }
+        let mut a = Atlas::new(d, seed);
+        a.page = a.d.selected().index as usize / 5;
+        a
+    });
     let mut frames = 0;
     loop {
-        let m = ui(v(1280., 800.));
+        let m = nav.mouse();
         match &mut editor {
             Err(e) => {
                 text("Cannot open world.json", 48., 60., 27, AMBER);
@@ -537,7 +547,18 @@ pub async fn run(seed: u32) {
                 }
             }
             Ok(a) => {
-                if is_quit_requested() {
+                if nav.bar(
+                    m,
+                    a.dialog.is_some(),
+                    &[("world.json", a.d.doc())],
+                    Some((
+                        a.preview.seed,
+                        &a.d.sel().layout,
+                        a.d.selected().index as usize,
+                    )),
+                    None,
+                ) || is_quit_requested()
+                {
                     a.close()
                 }
                 if let Err(e) = a.frame(m) {

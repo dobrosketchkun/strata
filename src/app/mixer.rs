@@ -321,6 +321,9 @@ impl State {
 }
 
 pub async fn run() {
+    edit(&mut projects::Nav::default()).await
+}
+pub(super) async fn edit(nav: &mut projects::Nav) {
     prevent_quit();
     let mut state = State {
         b: "Water".into(),
@@ -328,11 +331,15 @@ pub async fn run() {
         ..Default::default()
     };
     let mut draft = Draft::open(pack_dir()).map(|d| {
+        let index = nav
+            .focus
+            .and_then(|i| d.pack().materials().get(i))
+            .map_or("MoonDust", |a| a.id.as_str());
         let index = d.doc()["materials"]
             .as_array()
             .unwrap()
             .iter()
-            .position(|v| v["id"] == "MoonDust")
+            .position(|v| v["id"] == index)
             .unwrap_or(0);
         state.select(&d, index);
         state.scroll = index
@@ -343,10 +350,17 @@ pub async fn run() {
     });
     let mut frames = 0;
     loop {
-        let m = ui(v(1280., 800.));
+        let m = nav.mouse();
         match &mut draft {
             Ok((d, chamber)) => {
-                if is_quit_requested() {
+                if nav.bar(
+                    m,
+                    state.dialog.is_some(),
+                    &[("materials.json", d.doc())],
+                    None,
+                    None,
+                ) || is_quit_requested()
+                {
                     state.close(d)
                 }
                 if is_mouse_button_pressed(MouseButton::Left) {

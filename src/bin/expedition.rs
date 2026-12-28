@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, feature = "portable"), windows_subsystem = "windows")]
 use strata::{app, checks};
 fn main() {
+    if app::projects::start() {
+        return;
+    }
     app::init();
     let seed = app::number("--seed", 37) as u32;
     if app::arg("--entity-editor") {

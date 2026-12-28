@@ -257,28 +257,44 @@ impl State {
 }
 
 pub async fn run() {
+    edit(&mut projects::Nav::default()).await
+}
+pub(super) async fn edit(nav: &mut projects::Nav) {
     prevent_quit();
-    let mut state = State::default();
+    let mut state = State {
+        role: usize::from(nav.page() == Some(projects::Page::Events)),
+        ..Default::default()
+    };
     let mut session = Book::open(pack_dir()).and_then(|book| {
         if let Some(error) = PACK_WARNING.get() {
             return Err(error.clone());
         }
-        let index = book.doc["abilities"]
+        let index = book.doc[LISTS[state.role]]
             .as_array()
             .unwrap()
             .iter()
             .position(|e| !e["visual"].is_null())
             .unwrap_or(0);
-        state.select(&book, index);
+        state.select(&book, nav.focus.unwrap_or(index));
         let range = Range::new(&book, &state)?;
         Ok((book, range))
     });
     let mut frames = 0;
     loop {
-        let m = ui(v(1280., 800.));
+        let m = nav.mouse();
         match &mut session {
             Ok((b, range)) => {
-                if is_quit_requested() {
+                let equip = b.doc[LISTS[state.role]][state.index]["script"]
+                    .as_str()
+                    .map(|id| (state.role == 1, id));
+                if nav.bar(
+                    m,
+                    state.dialog.is_some(),
+                    &[("expedition.json", &b.doc)],
+                    None,
+                    equip,
+                ) || is_quit_requested()
+                {
                     state.close(b)
                 }
                 if is_mouse_button_pressed(MouseButton::Left) {

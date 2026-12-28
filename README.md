@@ -16,6 +16,11 @@ For source builds use stable Rust. Cargo downloads locked dependencies on the fi
 | Entity editor | Double-click `entity-editor.bat` | `cargo run --locked --release --bin expedition -- --entity-editor` |
 | Material editor | Double-click `material-editor.bat` | `cargo run --locked --release --bin main -- --material-editor` |
 | Ability editor | Double-click `ability-editor.bat` | `cargo run --locked --release --bin expedition -- --ability-editor` |
+| Strata Studio | Double-click `studio.bat` | `cargo run --locked --release --bin expedition -- --studio` |
+
+## Strata Studio
+
+Open **studio.bat**, choose **New project** or **Duplicate pack**, then browse the generated terrain and click an asset to edit it. Switch between World, Materials, Entities and Abilities in one workspace. **Play draft** runs Expedition with your unsaved edits. **Test in Lab** opens Matter Lab with the same pack. Tests leave campaign saves alone. [Manage projects and export a pack](STUDIO.md).
 
 ## Ability editor
 

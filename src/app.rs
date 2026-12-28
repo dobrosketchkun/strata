@@ -21,6 +21,7 @@ mod powers;
 mod spells;
 pub use spells::run as ability_editor;
 mod progress;
+pub mod projects;
 mod sample;
 mod settings;
 mod spawner;
@@ -57,13 +58,16 @@ pub fn number(key: &str, default: i64) -> i64 {
     }
     default
 }
-pub fn init() {
+fn app_directory() {
     #[cfg(feature = "portable")]
     {
         let exe = std::env::current_exe().expect("locate portable application");
         std::env::set_current_dir(exe.parent().expect("application directory"))
             .expect("open portable directory");
     }
+}
+pub fn init() {
+    app_directory();
     if let Err(e) = load_materials() {
         eprintln!("Invalid materials.json: {e}");
         if arg("--check-world")
@@ -128,6 +132,9 @@ pub fn init() {
         }
         std::process::exit(0);
     }
+    init_threads();
+}
+fn init_threads() {
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
         .min(8);
