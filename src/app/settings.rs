@@ -8,6 +8,24 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Autosave {
+    Off,
+    #[default]
+    TwoMinutes,
+    FiveMinutes,
+}
+
+impl Autosave {
+    pub fn ticks(self) -> Option<usize> {
+        match self {
+            Self::Off => None,
+            Self::TwoMinutes => Some(2 * 60 * 60),
+            Self::FiveMinutes => Some(5 * 60 * 60),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Options {
@@ -17,6 +35,7 @@ pub(super) struct Options {
     pub brush: u8,
     pub zoom: Zoom,
     pub experiment: usize,
+    pub autosave: Autosave,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -27,6 +46,7 @@ impl Default for Options {
             brush: 9,
             zoom: Zoom::Wide,
             experiment: 1,
+            autosave: Autosave::default(),
         }
     }
 }
@@ -128,8 +148,9 @@ impl Settings {
         show_mouse(true);
         draw_rectangle(0., 0., size.x, size.y, color(0x06101c).with_alpha(0.75));
         let x = size.x * 0.5 - 244.;
-        let y = size.y * 0.5 - 195.;
-        frame(Rect::new(x, y, 488., 390.));
+        let height = if self.lab { 390. } else { 439. };
+        let y = ((size.y - height) * 0.5).floor();
+        frame(Rect::new(x, y, 488., height));
         logo(x + 24., y + 21.);
         text("Settings", x + 74., y + 21., 26, LIGHT);
         let title = if self.lab { "MATTER LAB" } else { "EXPEDITION" };
@@ -192,7 +213,26 @@ impl Settings {
                     draft.zoom = z;
                 }
             }
+            text("Autosave", x + 25., top + 57., 18, LIGHT);
+            for (i, (title, interval)) in [
+                ("Off", Autosave::Off),
+                ("2 min", Autosave::TwoMinutes),
+                ("5 min", Autosave::FiveMinutes),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if button(
+                    Rect::new(x + 244. + i as f32 * 75., top + 49., 70., 35.),
+                    title,
+                    draft.autosave == interval,
+                    m,
+                ) {
+                    draft.autosave = interval;
+                }
+            }
         }
+        let y = y + height - 390.;
         let note = if self.failed {
             "Could not save settings. Check folder permissions."
         } else if self.lab {
@@ -247,6 +287,7 @@ mod tests {
             brush: 21,
             zoom: Zoom::Medium,
             experiment: 7,
+            autosave: Autosave::FiveMinutes,
         };
         prefs.save(&path).unwrap();
         Options::default().save(&other).unwrap();
@@ -263,6 +304,7 @@ mod tests {
         let path = dir.path().join("test.json");
         fs::write(&path, r#"{"brush":255,"experiment":0}"#).unwrap();
         let prefs = Options::load(&path).unwrap();
+        assert_eq!(prefs.autosave, Autosave::TwoMinutes);
         assert_eq!(
             (prefs.brush, prefs.experiment, prefs.lighting),
             (26, 1, true)

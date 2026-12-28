@@ -66,6 +66,10 @@ On load the host validates the manifest and pages, creates a private streaming c
 
 Writes use a per-seed lock and a temporary file in the save directory. The host flushes, syncs and reloads the candidate before replacing the primary. A separate atomic replacement keeps the previous valid checkpoint as a backup. Recovery leaves that backup intact. Unknown versions disable writing for the session.
 
+The [save controller](src/app/progress.rs) schedules a checkpoint after 7,200 simulation ticks by default. Manual saves restart the timer. One writer handles a snapshot at a time. The game thread copies the active cells and particles, captures the manifest fields and clones the dormant page index. Compressed pages are shared by reference. Each spill uses a unique temporary file so revisiting, modifying and evicting a page cannot overwrite a writer's copy. The worker sorts the page keys, compresses the active data, writes, verifies and rotates files. Exit waits for a pending worker before saving the final state. A failed background write offers a retry and resets the timer to avoid repeated prompts every frame.
+
+Heat samples use a 4 × 4 pixel grid. Leaving the active window freezes each sample in its chunk's local coordinates. Samples return only after the incoming pages have passed validation and fit the particle budget. The optional `frozen_heat` field in the format 1 manifest groups samples by dormant chunk and defaults to empty for existing saves.
+
 ## Lighting and effects
 
 The [lighting pass](src/view/lighting.rs) runs after particles, terrain and moving bodies have filled the canvas. It reads the material IDs used by the inspector and writes only to the color buffer. Sprites and the interface are drawn afterwards. The two apps share the same pass. Its animations use the simulation tick and consume no simulation randomness.
@@ -141,6 +145,15 @@ Three alternating pairs of uncapped Expedition runs compared `17ceb1c` with dyna
 
 One additional lit run with `--bench --paced` sustained 0.998–1.000 simulated seconds per wall second and dropped no simulation time. Eight of 883 frames exceeded the 16.67 ms CPU budget. The longest frame took 30.66 ms during flight.
 
+### Checkpoint measurements
+
+One Windows x64 release run of `expedition.bat --bench --save` with seed 37 measured 100 snapshots of each stationary world. The verified write column is the median of three separate commits to a temporary slot after an initial warm-up save. The benchmark times the two stages in isolation. It excludes thread startup, simultaneous gameplay and display work.
+
+| World | Active particles | Capture p50 | Capture p95 | Capture p99 | Verified write |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dam break | 21,700 | 0.197 ms | 0.253 ms | 0.270 ms | 21.3 ms |
+| 120 chunk crossings | 17,805 | 0.361 ms | 0.416 ms | 0.614 ms | 109.4 ms |
+
 ## Recommended roadmap
 
 The Workshop, gameplay API, Expedition checkpoints, performance monitor and dynamic lighting are available. Use measurements to prioritize simulation improvements before adding more rendering work.
@@ -152,6 +165,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 3 | **Durable saves.** Expedition saves per seed, verifies each checkpoint and keeps a backup. | Break a chain, leave a spinning wheel behind, quit and resume. Check the chain, angle, motion and player state after returning. |
 | 4 | **Performance tools.** Both applications have a live monitor. Expedition has uncapped and paced CPU benchmarks. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
 | 5 | **Presentation and distribution.** Animated asset packs, persistent preferences and portable Windows builds are available. Sound is opt-in for developers. | Extract the ZIP on a clean computer, launch both apps and edit a creature's poses without rebuilding. |
+| 6 | **Background checkpoints.** Expedition supports timed saves and preserves heat in dormant chunks. | Revisit and edit a chunk while saving. Confirm that the earlier checkpoint still has the original material and heat. Close during another save and restore the latest state. |
 
 Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 
@@ -159,7 +173,7 @@ An entity-component system or a scripting language can wait until there is a con
 
 ## Limits today
 
-- Distant chunks freeze, and local timber heat outside the active area is lost. Saving and verifying a checkpoint takes time proportional to the explored area. There is no periodic autosave.
+- Distant chunks freeze. Snapshot cost grows with the number of explored chunks and frozen objects. Saving and verifying still processes the entire archive. A large run can take longer to close.
 - A world has a 60,000-particle budget. Sustained overload can slow simulated time. Seeds control generation but do not guarantee bit-for-bit replay.
 - Steam rises, collides and condenses. A closed pressure vessel would require a gas pressure and heat model.
 - Built-in experiment layouts are Rust functions. User designs live in JSON files. Expedition saves placed copies as part of the world.

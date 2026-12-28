@@ -607,6 +607,7 @@ pub async fn expedition(seed: u32) {
     loop {
         let frame_start = std::time::Instant::now();
         let m = ui(v(1152., 716.));
+        progress.poll();
         let escape = is_key_pressed(KeyCode::Escape);
         if is_quit_requested()
             || (escape && !settings.open() && !field.open && !kit && !progress.modal())
@@ -840,6 +841,9 @@ pub async fn expedition(seed: u32) {
         }
         if let Some(p) = &mut probe {
             p.simulated(&mut g.world, &clock);
+        }
+        if running && !timber_stroke {
+            progress.autosave(&g, settings.live.autosave);
         }
         mine_frame(&g, &mut canvas, &bg, target);
         if let Some(p) = &mut probe {

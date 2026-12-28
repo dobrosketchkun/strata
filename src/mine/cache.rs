@@ -5,36 +5,38 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     fs, io,
-    path::PathBuf,
+    io::Write,
+    path::Path,
+    sync::Arc,
 };
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PAGES: usize = 1024;
 
+#[derive(Clone)]
 enum Stored {
-    Recent(Box<[u8]>),
-    Disk,
+    Recent(Arc<[u8]>),
+    Disk(Arc<tempfile::TempPath>),
 }
 
+// A checkpoint clones the index only. Each generation of a spilled page has
+// its own filename until both the game and the writer release it.
+#[derive(Clone)]
 pub(super) struct Cache {
-    dir: tempfile::TempDir,
     pages: HashMap<Cell, Stored>,
     recent: VecDeque<Cell>,
     bytes: usize,
+    dir: Arc<tempfile::TempDir>,
 }
 
 impl Cache {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
-            dir: tempfile::tempdir()?,
+            dir: Arc::new(tempfile::tempdir()?),
             pages: HashMap::new(),
             recent: VecDeque::new(),
             bytes: 0,
         })
-    }
-
-    fn path(&self, (x, y): Cell) -> PathBuf {
-        self.dir.path().join(format!("{x}_{y}.lz4"))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = Cell> + '_ {
@@ -44,7 +46,7 @@ impl Cache {
     pub fn read(&self, k: Cell) -> io::Result<Option<Cow<'_, [u8]>>> {
         match self.pages.get(&k) {
             Some(Stored::Recent(bytes)) => Ok(Some(Cow::Borrowed(bytes))),
-            Some(Stored::Disk) => Ok(Some(Cow::Owned(fs::read(self.path(k))?))),
+            Some(Stored::Disk(path)) => Ok(Some(Cow::Owned(fs::read(&**path)?))),
             None => Ok(None),
         }
     }
@@ -67,8 +69,7 @@ impl Cache {
         debug_assert!(!self.pages.contains_key(&k));
         self.bytes += bytes.len();
         self.recent.push_back(k);
-        self.pages
-            .insert(k, Stored::Recent(bytes.into_boxed_slice()));
+        self.pages.insert(k, Stored::Recent(bytes.into()));
     }
 
     // A shift can temporarily add one window beyond the budget. Spread the
@@ -84,17 +85,21 @@ impl Cache {
     }
 
     pub(super) fn spill(&mut self) -> io::Result<()> {
+        self.spill_in(self.dir.clone().path())
+    }
+
+    fn spill_in(&mut self, dir: &Path) -> io::Result<()> {
         let k = self.recent[0];
-        let path = self.path(k);
         let entry = self.pages.get_mut(&k).unwrap();
         let Stored::Recent(bytes) = entry else {
             unreachable!()
         };
         // An interrupted write must leave the authoritative copy in memory.
-        fs::write(path, &*bytes)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(bytes)?;
         self.bytes -= bytes.len();
         self.recent.pop_front();
-        *entry = Stored::Disk;
+        *entry = Stored::Disk(Arc::new(file.into_temp_path()));
         Ok(())
     }
 }
@@ -114,7 +119,7 @@ mod tests {
         cache.trim(1).unwrap();
         assert_eq!(cache.recent.len(), MAX_PAGES + 1);
         assert_eq!(&*cache.read(first).unwrap().unwrap(), &[11]);
-        assert!(cache.path(first).exists());
+        assert!(matches!(cache.pages[&first], Stored::Disk(_)));
         cache.activate(&HashSet::from([first, (1, 0), (4, 0)]));
         assert!(cache.read(first).unwrap().is_none());
         assert_eq!(cache.bytes, MAX_PAGES - 1);
@@ -122,8 +127,8 @@ mod tests {
         assert_eq!(cache.read(first).unwrap().unwrap()[0], 24);
         // Only one extra page may spill on an ordinary stationary tick.
         cache.trim(1).unwrap();
-        assert!(cache.path((2, 0)).exists());
-        assert!(!cache.path((3, 0)).exists());
+        assert!(matches!(cache.pages[&(2, 0)], Stored::Disk(_)));
+        assert!(matches!(cache.pages[&(3, 0)], Stored::Recent(_)));
         cache.activate(&HashSet::from([first]));
         cache.trim(usize::MAX).unwrap();
         assert_eq!(cache.bytes, MAX_PAGES - 2);
@@ -135,8 +140,7 @@ mod tests {
         let mut cache = Cache::new().unwrap();
         let k = (-3, 7);
         cache.insert(k, vec![1, 2, 3]);
-        fs::create_dir(cache.path(k)).unwrap();
-        assert!(cache.spill().is_err());
+        assert!(cache.spill_in(&cache.dir.path().join("missing")).is_err());
         assert_eq!(cache.bytes, 3);
         assert_eq!(cache.recent.front(), Some(&k));
         assert_eq!(&*cache.read(k).unwrap().unwrap(), &[1, 2, 3]);
@@ -148,7 +152,10 @@ mod tests {
         assert!(g.shift((HOME.0 + 1, HOME.1)));
         let k = g.cache.recent[0];
         g.cache.spill().unwrap();
-        let path = g.cache.path(k);
+        let Stored::Disk(file) = &g.cache.pages[&k] else {
+            panic!()
+        };
+        let path = file.to_path_buf();
         let data = fs::read(&path).unwrap();
         fs::write(&path, [0; 3]).unwrap();
         let origin = g.origin;

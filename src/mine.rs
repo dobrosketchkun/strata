@@ -157,6 +157,8 @@ pub struct Mine {
     active: HashSet<Cell>,
     cache: cache::Cache,
     frozen: HashMap<Cell, Vec<(Piece, Pose)>>,
+    // Heat samples use the same 4x4 grid as combustion, local to each dormant chunk.
+    frozen_heat: HashMap<Cell, Vec<(Cell, f32)>>,
 }
 impl Mine {
     pub fn new(seed: u32) -> Self {
@@ -189,6 +191,7 @@ impl Mine {
             active: HashSet::new(),
             cache: cache::Cache::new()?,
             frozen: HashMap::new(),
+            frozen_heat: HashMap::new(),
         })
     }
     pub fn home(&mut self) {
@@ -356,13 +359,32 @@ impl Mine {
         for b in &mut w.blasts {
             b.0 += delta
         }
-        w.heat = std::mem::take(&mut w.heat)
-            .into_iter()
-            .filter_map(|(c, t)| {
-                let p = xy(c) * 4. + delta;
-                point_in(p, xy(SIZE)).then_some((cell(p / 4.), t))
-            })
-            .collect();
+        // Only transfer heat after the incoming window has passed all checks.
+        // The chunk dimensions are exact multiples of the combustion grid.
+        const HX: i32 = CW / 4;
+        const HY: i32 = CH / 4;
+        for ((x, y), t) in std::mem::take(&mut w.heat) {
+            let k = (old.0 + x / HX, old.1 + y / HY);
+            if new.contains(&k) {
+                w.heat.insert(
+                    (x + (old.0 - anchor.0) * HX, y + (old.1 - anchor.1) * HY),
+                    t,
+                );
+            } else {
+                self.frozen_heat
+                    .entry(k)
+                    .or_default()
+                    .push(((x % HX, y % HY), t));
+            }
+        }
+        for &k in &new {
+            if let Some(samples) = self.frozen_heat.remove(&k) {
+                for ((x, y), t) in samples {
+                    w.heat
+                        .insert((x + (k.0 - anchor.0) * HX, y + (k.1 - anchor.1) * HY), t);
+                }
+            }
+        }
         self.wildlife.shift(self.origin, next, xy(SIZE), &new);
         for (k, page) in fresh {
             self.wildlife.populate(seed, k, &page, origin(k) - next);

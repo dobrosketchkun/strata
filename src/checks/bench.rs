@@ -62,6 +62,9 @@ fn flood(seed: u32) -> Mine {
 }
 
 pub fn benchmark(seed: u32) {
+    if app::arg("--save") {
+        return checkpoints(seed);
+    }
     if app::arg("--stream") {
         return stream(seed);
     }
@@ -181,6 +184,49 @@ pub fn benchmark(seed: u32) {
                 println!("  peak streaming on a shift frame {peak:.2} ms");
             }
         }
+    }
+}
+
+// Measure the work left on the caller separately from the writer's job.
+// Each scenario has its own throwaway slot, including the backup rotation.
+fn checkpoints(seed: u32) {
+    use crate::mine::save::{Slot, Snapshot};
+    for name in ["flood", "explored"] {
+        let g = if name == "flood" {
+            flood(seed)
+        } else {
+            let mut g = Mine::new(seed);
+            for step in 1..=120 {
+                assert!(g.shift((HOME.0 + step, HOME.1)));
+            }
+            g.pos = g.origin + xy(SIZE) * 0.5;
+            g.camera = g.pos;
+            g
+        };
+        let root = tempfile::tempdir().unwrap();
+        let (mut slot, _) = Slot::open(root.path(), seed).unwrap();
+        slot.save(&g).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..100 {
+            let start = Instant::now();
+            let snapshot = Snapshot::capture(&g);
+            samples.push(Sample {
+                ms: start.elapsed().as_secs_f64() * 1000.,
+                ..Default::default()
+            });
+            std::hint::black_box(snapshot);
+        }
+        let timing = Stats::from_frames(samples.iter());
+        let mut commits = [0.; 3];
+        for ms in &mut commits {
+            let snapshot = Snapshot::capture(&g);
+            let start = Instant::now();
+            slot.commit(snapshot).unwrap();
+            *ms = start.elapsed().as_secs_f64() * 1000.;
+        }
+        commits.sort_unstable_by(f64::total_cmp);
+        println!("{name} seed {seed}, {} active particles | snapshot p50 {:.3} p95 {:.3} p99 {:.3} ms | verified commit median {:.1} ms",
+            g.world.p.len(), timing.p50, timing.p95, timing.p99, commits[1]);
     }
 }
 

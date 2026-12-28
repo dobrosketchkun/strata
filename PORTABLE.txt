@@ -12,12 +12,14 @@ EXPEDITION
 Walk with A and D. Rise with W and descend with S. Hold the right mouse
 button to fly. Left-click to blast. Use Kick near a crate or hanging weight.
 The Field kit has materials, destinations and designs from the Lab.
-Closing saves the current expedition. Click Play to resume a saved run.
+Expedition saves every two minutes of play and on exit. Use Field kit,
+then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
 SETTINGS
 The sliders button near the frame rate opens settings and pauses the world.
 Apply keeps changes. The Lab remembers brush size and experiment. Expedition
 remembers zoom for new runs. A saved run keeps its own camera zoom.
+Set Autosave to Off, 2 min or 5 min. Turning it off still saves on exit.
 
 PORTABLE FILES
 Settings, saves and Workshop designs live beside the executables in

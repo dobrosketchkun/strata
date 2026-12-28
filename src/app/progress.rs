@@ -1,7 +1,12 @@
 //! Save and exit controls live outside the simulation loop and the prefab picker.
 use super::*;
-use crate::mine::save::Slot;
-use std::path::Path;
+use crate::mine::save::{Slot, Snapshot};
+use std::{
+    io,
+    path::Path,
+    sync::{Arc, Mutex},
+    thread::{self, JoinHandle},
+};
 
 enum Prompt {
     Unavailable(String),
@@ -14,28 +19,38 @@ pub(super) enum Action {
     Restart,
 }
 pub(super) struct Progress {
-    slot: Option<Slot>,
+    slot: Option<Arc<Mutex<Slot>>>,
+    writing: Option<JoinHandle<io::Result<()>>>,
+    last_attempt: usize,
     prompt: Option<Prompt>,
     status: String,
 }
 impl Progress {
     pub fn start(seed: u32) -> (Self, Mine, bool) {
+        let root = (!arg("--no-save") && !arg("--capture")).then_some(Path::new("saves"));
+        Self::open(seed, root)
+    }
+
+    fn open(seed: u32, root: Option<&Path>) -> (Self, Mine, bool) {
         let mut ui = Self {
             slot: None,
+            writing: None,
+            last_attempt: 0,
             prompt: None,
             status: "Temporary run".into(),
         };
-        if !arg("--no-save") && !arg("--capture") {
-            match Slot::open(Path::new("saves"), seed) {
+        if let Some(root) = root {
+            match Slot::open(root, seed) {
                 Ok((slot, game)) => {
                     let resume = game.is_some();
                     ui.status = match (resume, slot.recovered()) {
                         (true, true) => "Recovered backup",
                         (true, false) => "Resumed",
-                        _ => "Saves on exit",
+                        _ => "New run",
                     }
                     .into();
-                    ui.slot = Some(slot);
+                    ui.slot = Some(Arc::new(Mutex::new(slot)));
+                    ui.last_attempt = game.as_ref().map_or(0, |g| g.world.tick);
                     return (ui, game.unwrap_or_else(|| Mine::new(seed)), resume);
                 }
                 Err(e) => {
@@ -47,16 +62,63 @@ impl Progress {
         (ui, Mine::new(seed), false)
     }
 
-    fn save(&mut self, g: &Mine, quit: bool) -> bool {
-        if let Some(slot) = &mut self.slot {
-            if let Err(e) = slot.save(g) {
-                eprintln!("Cannot save expedition {}: {e}", g.seed);
-                self.prompt = Some(Prompt::Failed(e.to_string(), quit));
-                return false;
-            }
-            self.status = format!("Saved at tick {}", g.world.tick);
+    fn failed(&mut self, e: io::Error, quit: bool) {
+        eprintln!("Cannot save expedition: {e}");
+        self.status = "Save failed".into();
+        self.prompt = Some(Prompt::Failed(e.to_string(), quit));
+    }
+
+    fn begin(&mut self, g: &Mine) {
+        let Some(slot) = self.slot.clone() else {
+            return;
+        };
+        if self.writing.is_some() {
+            return;
         }
-        true
+        self.last_attempt = g.world.tick;
+        let snapshot = Snapshot::capture(g);
+        match thread::Builder::new()
+            .name("checkpoint".into())
+            .spawn(move || {
+                slot.lock()
+                    .map_err(|_| io::Error::other("Save lock lost"))?
+                    .commit(snapshot)
+            }) {
+            Ok(job) => {
+                self.status = "Saving...".into();
+                self.writing = Some(job);
+            }
+            Err(e) => self.failed(e, false),
+        }
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        if let Some(job) = self.writing.take() {
+            job.join()
+                .map_err(|_| io::Error::other("Save worker stopped"))??;
+            self.status = format!("Saved at tick {}", self.last_attempt);
+        }
+        Ok(())
+    }
+
+    pub fn poll(&mut self) {
+        if self.writing.as_ref().is_some_and(|job| job.is_finished()) {
+            if let Err(e) = self.finish() {
+                self.failed(e, false);
+            }
+        }
+    }
+
+    pub fn autosave(&mut self, g: &Mine, interval: settings::Autosave) {
+        if self.slot.is_some()
+            && self.writing.is_none()
+            && g.health > 0
+            && interval
+                .ticks()
+                .is_some_and(|dt| g.world.tick.saturating_sub(self.last_attempt) >= dt)
+        {
+            self.begin(g);
+        }
     }
 
     pub fn header(&mut self, g: &Mine, mouse: V) {
@@ -66,17 +128,39 @@ impl Progress {
             17,
             if self.slot.is_some() { TEAL } else { AMBER },
         );
-        if self.slot.is_some() && button(Rect::new(681., 63., 117., 32.), "Save", false, mouse) {
-            self.save(g, false);
+        let save = Rect::new(681., 63., 117., 32.);
+        let restart = Rect::new(806., 63., 118., 32.);
+        if self.writing.is_some() {
+            for (r, label) in [(save, "Save"), (restart, "New run")] {
+                panel(r, PANEL);
+                fit(label, r, 17, DIM);
+            }
+            return;
         }
-        if button(Rect::new(806., 63., 118., 32.), "New run", false, mouse) {
+        if self.slot.is_some() && button(save, "Save", false, mouse) {
+            self.begin(g);
+        }
+        if button(restart, "New run", false, mouse) {
             self.prompt = Some(Prompt::Restart);
         }
     }
 
     pub fn closing(&mut self, g: &Mine) -> bool {
         self.prompt = None;
-        self.save(g, true)
+        // The final state supersedes any pending checkpoint, even if that write failed.
+        if let Err(e) = self.finish() {
+            eprintln!("Earlier save failed: {e}");
+        }
+        let Some(slot) = &self.slot else { return true };
+        let result = slot
+            .lock()
+            .map_err(|_| io::Error::other("Save lock lost"))
+            .and_then(|mut s| s.save(g));
+        if let Err(e) = result {
+            self.failed(e, true);
+            return false;
+        }
+        true
     }
 
     pub fn modal(&self) -> bool {
@@ -103,7 +187,7 @@ impl Progress {
             Prompt::Failed(e, false) => ("Could not save", e.as_str(), "Go back", "Try again"),
             Prompt::Restart => (
                 "Start this seed again?",
-                "This discards the current run. The next save replaces its checkpoint.",
+                "The next save, including autosave, replaces this run's checkpoint.",
                 "Cancel",
                 "Start new run",
             ),
@@ -124,7 +208,7 @@ impl Progress {
                 Some(Prompt::Restart) => return Action::Restart,
                 Some(Prompt::Failed(_, true)) => return Action::Quit,
                 Some(Prompt::Failed(_, false)) => {
-                    self.save(g, false);
+                    self.begin(g);
                 }
                 _ => {}
             }
@@ -134,11 +218,83 @@ impl Progress {
 
     pub fn restarted(&mut self) {
         if self.slot.is_some() {
-            self.status = "Saves on exit".into();
+            self.last_attempt = 0;
+            self.status = "New run".into();
         }
     }
 
     pub fn pause_hint(&self) -> String {
         format!("Paused    /    {}    /    Click Play", self.status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use settings::Autosave::*;
+
+    #[test]
+    fn autosave_uses_simulated_time_and_close_writes_latest_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ui, mut g, resumed) = Progress::open(37, Some(dir.path()));
+        assert!(!resumed && ui.slot.is_some());
+        g.world.tick = 7199;
+        ui.autosave(&g, TwoMinutes);
+        assert!(ui.writing.is_none());
+        g.world.tick += 1;
+        ui.autosave(&g, Off);
+        ui.autosave(&g, FiveMinutes);
+        assert!(ui.writing.is_none());
+        g.health = 0;
+        ui.autosave(&g, TwoMinutes);
+        assert!(ui.writing.is_none());
+        g.health = 73;
+        ui.autosave(&g, TwoMinutes);
+        assert!(ui.writing.is_some());
+        g.health = 26;
+        g.world.tick += 7200;
+        ui.autosave(&g, TwoMinutes);
+        assert_eq!(ui.last_attempt, 7200);
+        assert!(ui.closing(&g));
+        drop((ui, g));
+        let (mut ui, g, resumed) = Progress::open(37, Some(dir.path()));
+        assert!(resumed);
+        assert_eq!((g.world.tick, g.health), (14400, 26));
+        ui.autosave(&g, TwoMinutes);
+        assert!(ui.writing.is_none());
+        drop((ui, g));
+        // Losing the primary should recover exactly the tick captured before closing.
+        std::fs::write(dir.path().join("37.strata"), b"truncated").unwrap();
+        let (_, g, resumed) = Progress::open(37, Some(dir.path()));
+        assert!(resumed);
+        assert_eq!((g.world.tick, g.health), (7200, 73));
+    }
+
+    #[test]
+    fn failed_worker_can_retry_and_temporary_games_never_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ui, mut g, _) = Progress::open(37, Some(dir.path()));
+        g.world.tick = 18000;
+        let velocity = g.world.p[0].vel;
+        g.world.p[0].vel.x = f32::NAN;
+        ui.autosave(&g, FiveMinutes);
+        while ui.writing.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.poll();
+        }
+        assert!(matches!(ui.prompt.take(), Some(Prompt::Failed(_, false))));
+        assert!(!dir.path().join("37.strata").exists());
+        g.world.p[0].vel = velocity;
+        ui.autosave(&g, FiveMinutes);
+        assert!(ui.writing.is_none());
+        ui.begin(&g);
+        ui.finish().unwrap();
+        assert!(dir.path().join("37.strata").exists());
+        ui.restarted();
+        assert_eq!(ui.last_attempt, 0);
+        let (mut temp, _, _) = Progress::open(37, None);
+        temp.autosave(&g, FiveMinutes);
+        temp.begin(&g);
+        assert!(temp.writing.is_none() && temp.closing(&g));
     }
 }

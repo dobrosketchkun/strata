@@ -182,11 +182,14 @@ The miner has 100 HP and gets a brief reprieve after each hit. Only creature att
 
 Expedition keeps one run per seed. Launch `expedition.bat` to continue the default seed (37) or `expedition.bat --seed 123` to play another. A restored run starts paused. Click **Play** to continue.
 
-- **Field kit → Save** writes a checkpoint immediately. Closing the window or exiting the game with Escape also saves. A forced termination loses changes since the last checkpoint.
+- Expedition saves every **2 minutes of simulated play** by default. In Settings, choose **Off**, **2 min** or **5 min**. Paused time doesn't count. Autosaves wait for you to finish painting timber or revive the miner.
+- **Field kit → Save** starts a background checkpoint and resets the timer. The Field kit shows progress and the last saved tick. Closing the window or exiting with Escape waits for any pending write and saves the latest state, even with autosave off. A forced termination loses changes since the last completed checkpoint.
 - **Field kit → New run** asks for confirmation and starts the same seed from scratch. The next save replaces the old checkpoint. **Home** only returns you to the landing.
 - Run `expedition.bat --no-save` for a fresh temporary world. Benchmarks, checks and captures also leave your saves alone.
 
-The save includes explored chunks, particles, active heat, creatures, projectiles, moving parts, damaged chains, links and the miner's state. Saving pauses play while the game writes and verifies the checkpoint. Large worlds can take longer.
+The save includes explored chunks, particles, heat, creatures, projectiles, moving parts, damaged chains, links and the miner's state. Distant chunks freeze. When you return, timber resumes heating or cooling from its previous temperature. Older saves still load, though they cannot restore heat already lost during travel.
+
+You can continue playing while Expedition writes and verifies the snapshot. Only one checkpoint runs at a time. If it fails, the game offers a retry. Large worlds can take longer to save and exit.
 
 The files are `saves/37.strata` and, after a second save, `saves/37.bak` for the default seed. If the latest file is missing or damaged, Expedition tries the backup. If the format is newer, both files fail validation or the seed is open in another window, the game offers to quit or play without saving. Keep both files when moving a run to another computer. The empty `.lock` file can stay in place.
 
@@ -225,6 +228,7 @@ cargo test --locked --release --lib soak -- --ignored --nocapture
 .\expedition.bat --bench
 .\expedition.bat --bench --paced
 .\expedition.bat --bench --stream
+.\expedition.bat --bench --save
 .\expedition.bat --bench --unprofiled
 .\expedition.bat --bench --overhead
 .\run.bat --stress 20
@@ -234,6 +238,8 @@ cargo test --locked --release --lib soak -- --ignored --nocapture
 The Expedition benchmark starts at X −344, Y −401 in Wide view. It measures hovering, repeated blasts, then diagonal flight while firing. A separate dam break releases 21,700 water particles in open sky. Each scenario reports CPU phase averages, frame time percentiles, shifts and simulated seconds per wall second. The flight path can vary slightly with impacts.
 
 Use `--bench --stream` to isolate chunk loading and unloading. The camera explores 48 boundaries, returns along the same path, then crosses one boundary 48 times. The report separates crossing times from the slowest tick between crossings. Physics and rendering stay idle during this test.
+
+Use `--bench --save` to measure snapshot capture and verified writes separately in temporary folders. It tests the flood and a run with 120 chunk crossings. Your regular checkpoints are untouched.
 
 By default each sample includes one tick and one CPU render with no frame cap. The speed then measures throughput. Use `--paced` to target 60 Hz with the game's catch-up limit. Paced percentiles include sleep, while the over-budget count measures CPU work. Both modes exclude window presentation and GPU uploads. Use `--unprofiled` to skip detailed phase timers or `--overhead` for a paired timer cost estimate on two identical small tanks. The latter excludes drawing the monitor.
 

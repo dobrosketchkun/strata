@@ -63,6 +63,8 @@ struct State {
     params: [f32; 6],
     #[serde(with = "cell_map")]
     heat: HashMap<Cell, f32>,
+    #[serde(default, with = "cell_map", skip_serializing_if = "HashMap::is_empty")]
+    frozen_heat: HashMap<Cell, Vec<(Cell, f32)>>,
     blasts: Vec<(V, f32, usize)>,
     shockwaves: Vec<(V, f32)>,
     bodies: Vec<Body>,
@@ -117,6 +119,7 @@ impl State {
             rng: w.rng.get_seed(),
             params: w.params,
             heat: w.heat.clone(),
+            frozen_heat: g.frozen_heat.clone(),
             blasts: w.blasts.clone(),
             shockwaves: w.shockwaves.clone(),
             bodies,
@@ -172,6 +175,23 @@ impl State {
             || self.shockwaves.iter().any(|&(p, r)| !blast(p, r))
         {
             return Err(invalid("invalid expedition state"));
+        }
+        if !self.frozen_heat.is_empty() {
+            let pages: HashSet<_> = self.pages.iter().copied().collect();
+            for (k, samples) in &self.frozen_heat {
+                let mut seen = HashSet::new();
+                if !pages.contains(k)
+                    || samples.is_empty()
+                    || samples.iter().any(|&(c, t)| {
+                        !(0..CW / 4).contains(&c.0)
+                            || !(0..CH / 4).contains(&c.1)
+                            || !(0.0..=1.5).contains(&t)
+                            || !seen.insert(c)
+                    })
+                {
+                    return Err(invalid("invalid dormant heat samples"));
+                }
+            }
         }
         let mut budget = 16_000_000usize;
         for (i, b) in self.bodies.iter().enumerate() {
@@ -229,6 +249,7 @@ impl State {
         g.cooldown = self.cooldown;
         g.boot = self.boot;
         g.wildlife = self.wildlife;
+        g.frozen_heat = self.frozen_heat;
         let w = &mut g.world;
         w.cells = active.cells;
         w.p = active.p;
@@ -302,11 +323,40 @@ fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn write_archive(g: &Mine, mut out: impl Write) -> io::Result<()> {
-    let mut pages: Vec<_> = g.cache.keys().collect();
-    pages.sort_unstable();
-    let state = State::capture(g, pages);
-    state.validate(g.seed)?;
+/// An owned view of one completed tick. The writer never borrows the live solvers.
+pub(crate) struct Snapshot {
+    state: State,
+    active: Page,
+    cache: cache::Cache,
+}
+
+impl Snapshot {
+    pub fn capture(g: &Mine) -> Self {
+        Self {
+            state: State::capture(g, Vec::new()),
+            active: Page {
+                cells: g.world.cells.clone(),
+                p: g.world.p.clone(),
+            },
+            cache: g.cache.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+fn write_archive(g: &Mine, out: impl Write) -> io::Result<()> {
+    write_snapshot(Snapshot::capture(g), out)
+}
+
+fn write_snapshot(snapshot: Snapshot, mut out: impl Write) -> io::Result<()> {
+    let Snapshot {
+        mut state,
+        active,
+        cache,
+    } = snapshot;
+    state.pages.extend(cache.keys());
+    state.pages.sort_unstable();
+    state.validate(state.seed)?;
     let json = serde_json::to_vec(&state)?;
     if json.len() > MAX_MANIFEST {
         return Err(invalid("expedition manifest too large"));
@@ -314,10 +364,9 @@ fn write_archive(g: &Mine, mut out: impl Write) -> io::Result<()> {
     out.write_all(MAGIC)?;
     out.write_all(&VERSION.to_le_bytes())?;
     write_block(&mut out, &lz4_flex::compress_prepend_size(&json))?;
-    write_block(&mut out, &Page::encode(&g.world.cells, &g.world.p))?;
+    write_block(&mut out, &Page::encode(&active.cells, &active.p))?;
     for k in state.pages {
-        let bytes = g
-            .cache
+        let bytes = cache
             .read(k)?
             .ok_or_else(|| invalid("missing dormant chunk"))?;
         write_block(&mut out, &bytes)?;
@@ -421,12 +470,16 @@ impl Slot {
     }
 
     pub fn save(&mut self, g: &Mine) -> io::Result<()> {
-        if g.seed != self.seed {
+        self.commit(Snapshot::capture(g))
+    }
+
+    pub fn commit(&mut self, snapshot: Snapshot) -> io::Result<()> {
+        if snapshot.state.seed != self.seed {
             return Err(invalid("wrong save slot"));
         }
         let dir = self.main.parent().unwrap();
         let mut next = NamedTempFile::new_in(dir)?;
-        write_archive(g, BufWriter::new(&mut next))?;
+        write_snapshot(snapshot, BufWriter::new(&mut next))?;
         next.as_file().sync_all()?;
         // Prove the entire candidate can be restored before rotating either file.
         drop(read_archive(BufReader::new(next.reopen()?), self.seed)?);
@@ -532,6 +585,68 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_keeps_the_original_disk_and_memory_pages_after_revisiting() {
+        let mut g = Mine::new(37);
+        let marker = (311, 183);
+        g.world.set(marker, WALL);
+        g.world.heat.insert((77, 45), 1.25);
+        g.travel(Region::Caldera);
+        assert!(!g.blocked && g.world.heat.is_empty());
+        let memory = Snapshot::capture(&g);
+        let count = g.cache.keys().count();
+        for _ in 0..count {
+            g.cache.spill().unwrap();
+        }
+        let disk = Snapshot::capture(&g);
+        g.home();
+        assert_eq!(g.world.heat[&(77, 45)], 1.25);
+        g.world.set(marker, LAMP);
+        g.world.heat.clear();
+        g.travel(Region::Caldera);
+        assert!(!g.blocked);
+        for _ in 0..count {
+            g.cache.spill().unwrap();
+        }
+        g.home();
+        assert_eq!(g.world.at(marker), LAMP);
+        assert!(g.world.heat.is_empty());
+        drop(g);
+        for snapshot in [memory, disk] {
+            let mut data = vec![];
+            write_snapshot(snapshot, &mut data).unwrap();
+            let mut restored = read_archive(&data[..], 37).unwrap();
+            restored.home();
+            assert_eq!(restored.world.at(marker), WALL);
+            assert_eq!(restored.world.heat[&(77, 45)], 1.25);
+            assert!(restored.frozen_heat.is_empty());
+        }
+    }
+
+    #[test]
+    fn heat_crosses_overlapping_windows_without_duplication() {
+        let mut g = Mine::new(37);
+        let samples = [
+            ((0, 0), 0.5),
+            ((19, 14), 0.75),
+            ((20, 15), 1.1),
+            ((179, 134), 1.5),
+        ];
+        g.world.heat.extend(samples);
+        assert!(g.shift((HOME.0 + 1, HOME.1 + 1)));
+        assert_eq!(
+            g.world.heat,
+            HashMap::from([((0, 0), 1.1), ((159, 119), 1.5)])
+        );
+        let mut state = State::capture(&g, g.cache.keys().collect());
+        state.validate(37).unwrap();
+        state.frozen_heat.get_mut(&HOME).unwrap().push(((0, 0), 1.));
+        assert!(state.validate(37).is_err());
+        assert!(g.shift(HOME));
+        assert_eq!(g.world.heat, HashMap::from(samples));
+        assert!(g.frozen_heat.is_empty());
+    }
+
+    #[test]
     fn remote_machines_links_and_latest_pages_survive_travel() {
         let mut g = Mine::new(37);
         let local = v(341., 186.);
@@ -570,7 +685,7 @@ mod tests {
         for _ in 0..g.active.len() {
             g.cache.spill().unwrap();
         }
-        // The disk copy is stale. The checkpoint must use the in-memory page.
+        // The checkpoint must use the revised in-memory page.
         g.world.set((311, 183), LAMP);
         g.travel(Region::Pines);
         assert!(!g.blocked && g.cache.keys().next().is_some());
