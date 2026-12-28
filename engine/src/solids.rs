@@ -139,6 +139,9 @@ impl Pose {
     }
 }
 pub struct Piece {
+    id: ObjectId,
+    /// Optional object reference. The host decides what this connection does.
+    pub target: Option<ObjectId>,
     pub prop: Option<props::Prop>,
     /// Material cell fastened to the background by a free-turning axle.
     pub pivot: Option<Cell>,
@@ -150,6 +153,9 @@ pub struct Piece {
     pub max: V,
 }
 impl Piece {
+    pub fn id(&self) -> ObjectId {
+        self.id
+    }
     pub fn new(cells: Cells, stone: bool) -> Self {
         let origin = cells.iter().map(|&c| center(c)).sum::<V>() / cells.len() as f32;
         let min = cells.iter().fold(V::splat(f32::MAX), |a, &b| a.min(xy(b)));
@@ -162,6 +168,8 @@ impl Piece {
         }
         let boxes = mesh(mask, size, min - origin);
         Self {
+            id: ObjectId::fresh(),
+            target: None,
             prop: None,
             pivot: None,
             cells,
@@ -198,6 +206,8 @@ struct TerrainChunk {
     collider: Option<ColliderHandle>,
 }
 pub struct Rigid {
+    active: HashMap<ObjectId, Handle>,
+    pub(crate) pending: Vec<Event>,
     pub parts: HashMap<Handle, Piece>,
     bodies: RigidBodySet,
     colliders: ColliderSet,
@@ -239,6 +249,8 @@ impl Rigid {
         });
         Self {
             ceiling: bodies.insert(RigidBodyBuilder::fixed()),
+            active: HashMap::new(),
+            pending: Vec::new(),
             mounts: HashMap::new(),
             parts: HashMap::new(),
             bodies,
@@ -341,7 +353,16 @@ impl Rigid {
             self.bodies[h].set_linvel(rv(vel), true);
         }
     }
+    pub fn handle(&self, id: ObjectId) -> Option<Handle> {
+        self.active.get(&id).copied()
+    }
+
     pub fn insert(&mut self, piece: Piece, s: Pose) -> Handle {
+        self.pending.push(Event::Created { id: piece.id });
+        self.resume(piece, s)
+    }
+    /// Restore an existing object after streaming or a collider rebuild.
+    pub fn resume(&mut self, piece: Piece, s: Pose) -> Handle {
         let h = self.bodies.insert(
             RigidBodyBuilder::dynamic()
                 .translation(rv(s.pos))
@@ -374,10 +395,18 @@ impl Rigid {
                 .insert(h, self.joints.insert(self.ceiling, h, joint, true));
             self.bodies[h].set_angular_damping(0.18);
         }
+        self.active.insert(piece.id, h);
         self.parts.insert(h, piece);
         h
     }
     pub fn remove(&mut self, h: Handle) -> Piece {
+        let piece = self.suspend(h);
+        self.pending.push(Event::Removed { id: piece.id });
+        piece
+    }
+    /// Temporarily detach without ending the lifetime of the object.
+    pub fn suspend(&mut self, h: Handle) -> Piece {
+        self.active.remove(&self.parts[&h].id);
         self.mounts.remove(&h);
         self.bodies.remove(
             h,
@@ -388,6 +417,21 @@ impl Rigid {
             true,
         );
         self.parts.remove(&h).unwrap()
+    }
+    pub(crate) fn release_axle(&mut self, h: Handle) -> bool {
+        let piece = self.parts.get_mut(&h).unwrap();
+        if piece.pivot.take().is_none() {
+            return false;
+        }
+        let joint = self.mounts.remove(&h).expect("mounted axle");
+        self.joints.remove(joint, true);
+        self.bodies[h].set_angular_damping(0.);
+        self.bodies[h].wake_up(true);
+        self.pending.push(Event::AxleReleased { id: piece.id });
+        true
+    }
+    pub(crate) fn impulse(&mut self, h: Handle, impulse: V, point: V) {
+        self.bodies[h].apply_impulse_at_point(rv(impulse), point![point.x, point.y], true)
     }
     pub fn sever(&mut self, h: Handle) {
         if self.parts[&h].pivot.is_some() {
@@ -547,6 +591,8 @@ impl Rigid {
                 if self.contacts.contains(&pair_id) {
                     continue;
                 }
+                let mut strongest = None;
+                let mut peak = 0.;
                 for manifold in &pair.manifolds {
                     let m = &manifold.data;
                     let Some(contact) = m.solver_contacts.first() else {
@@ -564,7 +610,23 @@ impl Rigid {
                         .filter(|h| before.contains_key(h))
                         .map(|h| 1. / self.bodies[h].mass())
                         .sum();
-                    let speed = (a - b).dot(gv(m.normal)) * (1. / (28. * inv)).sqrt().min(1.);
+                    let closing = (a - b).dot(gv(m.normal));
+                    if closing > peak {
+                        let mut objects = ids
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|h| self.parts.get(&h).map(Piece::id));
+                        if let Some(first) = objects.next() {
+                            peak = closing;
+                            strongest = Some(Event::Collision {
+                                a: first,
+                                b: objects.next(),
+                                point,
+                                speed: closing,
+                            });
+                        }
+                    }
+                    let speed = closing * (1. / (28. * inv)).sqrt().min(1.);
                     for h in ids.into_iter().flatten() {
                         if let Some(piece) = self.parts.get(&h) {
                             let detonates = piece.prop.is_some_and(props::Prop::armed)
@@ -581,6 +643,9 @@ impl Rigid {
                             }
                         }
                     }
+                }
+                if let Some(event) = strongest {
+                    self.pending.push(event)
                 }
             }
             self.contacts = touching;

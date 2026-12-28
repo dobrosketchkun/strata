@@ -4,14 +4,14 @@ use crate::{
     *,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Chain {
     pub anchor: V,
     pub length: f32,
     pub links: u8,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Prop {
     Crate,
     Keg { armed: bool },

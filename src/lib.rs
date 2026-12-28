@@ -6,8 +6,10 @@ pub use engine::{
 pub use strata_engine as engine;
 pub mod app;
 pub mod checks;
+pub mod gameplay;
 pub mod mine;
 pub mod monsters;
+mod perf;
 pub mod props;
 pub mod regions;
 #[cfg(test)]

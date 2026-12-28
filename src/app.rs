@@ -7,6 +7,9 @@ use crate::{
 };
 use macroquad::prelude::*;
 mod editor;
+mod log;
+mod performance;
+mod progress;
 mod ui;
 use ui::*;
 pub fn arg(key: &str) -> bool {
@@ -50,6 +53,8 @@ pub async fn sandbox() {
     let mut clock = Clock::default();
     let mut paused = arg("--paused");
     let mut editor = editor::Editor::default();
+    let mut log = log::Log::default();
+    log.open = arg("--events");
     if arg("--editor") {
         editor.toggle();
         paused = true
@@ -66,7 +71,9 @@ pub async fn sandbox() {
 
     let mut frames = 0;
     let mut blast_wait = 0.;
+    let mut monitor = performance::Monitor::new(area);
     loop {
+        let frame_start = std::time::Instant::now();
         let dt = get_frame_time();
         let m = ui(v(1264., 774.));
         let pointer = (m - v(area.x, area.y)) / 3.;
@@ -112,11 +119,13 @@ pub async fn sandbox() {
         for (x, title, count) in [
             (570., "PARTICLES", w.p.len()),
             (691., "BODIES", w.rigid.parts.len()),
-            (784., "FPS", get_fps() as usize),
         ] {
             text(title, x, 14., 13, DIM);
             text(&count.to_string(), x, 32., 20, LIGHT)
         }
+        monitor.toggle(Rect::new(764., 18., 92., 34.), m);
+        monitor.slide(m);
+        let over_world = area.contains(m) && !monitor.covers(m);
         let (state, ink) = if paused {
             ("PAUSED", AMBER)
         } else {
@@ -126,67 +135,82 @@ pub async fn sandbox() {
         panel(Rect::new(879., 32., 7., 7.), ink);
         text(state, 896., 26., 15, ink);
         frame(Rect::new(18., 74., 964., 544.));
+        if w.tick == 0 {
+            log.clear()
+        }
         frame(Rect::new(996., 16., 250., 301.));
-        text("Experiments", 1012., 30., 23, LIGHT);
-        text(
-            &format!("{:02} / {}", n, EXPERIMENTS.len()),
-            1167.,
-            35.,
-            16,
-            TEAL,
-        );
-        text("Browse scenes", 1013., 80., 16, DIM);
-        if arrow(Rect::new(1151., 71., 36., 34.), false, m) {
-            scroll = scroll.saturating_sub(1)
+        if button(
+            Rect::new(1010., 71., 129., 34.),
+            if log.open { "Experiments" } else { "Event log" },
+            false,
+            m,
+        ) {
+            log.open = !log.open
         }
-        if arrow(Rect::new(1194., 71., 36., 34.), true, m) {
-            scroll = (scroll + 1).min(max_scroll)
-        }
-        if Rect::new(1005., 68., 245., 249.).contains(m) {
-            scroll = (scroll as i32 - wheel as i32).clamp(0, max_scroll as i32) as usize
-        }
-        let bar = Rect::new(1227., 123., 6., 182.);
-        if left && bar.contains(m) {
-            scroll = (((m.y - 123.) / 182. * EXPERIMENTS.len() as f32 - 2.5).round() as i32)
-                .clamp(0, max_scroll as i32) as usize
-        }
-        panel(bar, 0x263950);
-        let row = bar.h / EXPERIMENTS.len() as f32;
-        panel(
-            Rect::new(bar.x, bar.y + scroll as f32 * row, 6., 5. * row),
-            TEAL,
-        );
-        for i in 0..5 {
-            let k = i + scroll;
+        if log.open {
+            log.panel(w.tick, m, wheel)
+        } else {
+            text("Experiments", 1012., 30., 23, LIGHT);
+            text(
+                &format!("{:02} / {}", n, EXPERIMENTS.len()),
+                1167.,
+                35.,
+                16,
+                TEAL,
+            );
 
-            let r = Rect::new(1010., 119. + i as f32 * 38., 208., 34.);
-            let active = k + 1 == n;
-            let picked = face(r, active, m);
-            text(
-                &format!("{:02}", k + 1),
-                1021.,
-                r.y + 9.,
-                15,
-                if active { TEAL } else { DIM },
+            if arrow(Rect::new(1151., 71., 36., 34.), false, m) {
+                scroll = scroll.saturating_sub(1)
+            }
+            if arrow(Rect::new(1194., 71., 36., 34.), true, m) {
+                scroll = (scroll + 1).min(max_scroll)
+            }
+            if Rect::new(1005., 68., 245., 249.).contains(m) {
+                scroll = (scroll as i32 - wheel as i32).clamp(0, max_scroll as i32) as usize
+            }
+            let bar = Rect::new(1227., 123., 6., 182.);
+            if left && bar.contains(m) {
+                scroll = (((m.y - 123.) / 182. * EXPERIMENTS.len() as f32 - 2.5).round() as i32)
+                    .clamp(0, max_scroll as i32) as usize
+            }
+            panel(bar, 0x263950);
+            let row = bar.h / EXPERIMENTS.len() as f32;
+            panel(
+                Rect::new(bar.x, bar.y + scroll as f32 * row, 6., 5. * row),
+                TEAL,
             );
-            text(
-                EXPERIMENTS[k].0,
-                1056.,
-                r.y + 7.,
-                17,
-                if active { TEAL } else { LIGHT },
-            );
-            if picked {
-                editor.reset();
-                n = k + 1;
-                w = scene(n);
-                selected = EXPERIMENTS[k].1;
-                page = tool_page(selected);
-                clock = Clock::default();
-                wall = None
+            for i in 0..5 {
+                let k = i + scroll;
+
+                let r = Rect::new(1010., 119. + i as f32 * 38., 208., 34.);
+                let active = k + 1 == n;
+                let picked = face(r, active, m);
+                text(
+                    &format!("{:02}", k + 1),
+                    1021.,
+                    r.y + 9.,
+                    15,
+                    if active { TEAL } else { DIM },
+                );
+                text(
+                    EXPERIMENTS[k].0,
+                    1056.,
+                    r.y + 7.,
+                    17,
+                    if active { TEAL } else { LIGHT },
+                );
+                if picked {
+                    monitor.clear();
+                    editor.reset();
+                    n = k + 1;
+                    w = scene(n);
+                    selected = EXPERIMENTS[k].1;
+                    page = tool_page(selected);
+                    clock = Clock::default();
+                    wall = None
+                }
             }
         }
-
         if editor.open {
             editor.panel(&mut w, m)
         } else {
@@ -205,7 +229,7 @@ pub async fn sandbox() {
                 slider(1017., y + 28., 209., &mut w.params[i], (min, max), m)
             }
         }
-        if area.contains(m) && editor.painting() {
+        if over_world && editor.painting() {
             radius = (radius + wheel).clamp(1., 26.)
         }
         if !editor.open {
@@ -246,6 +270,7 @@ pub async fn sandbox() {
             false,
             m,
         ) {
+            monitor.clear();
             if editor.testing() {
                 editor.return_to_edit(&mut w);
                 paused = true;
@@ -289,7 +314,7 @@ pub async fn sandbox() {
             }
         }
 
-        if editor.open {
+        if editor.open && !monitor.covers(m) {
             editor.input(&mut w, pointer)
         }
         frame(Rect::new(20., 720., 960., 38.));
@@ -309,8 +334,9 @@ pub async fn sandbox() {
             }
         }
         blast_wait -= dt;
+        let mut probe = monitor.begin(frame_start, &mut w, !paused);
         let active = if right { 8 } else { selected };
-        let drawing = area.contains(m) && (left || right) && editor.painting();
+        let drawing = over_world && (left || right) && editor.painting();
         if editor.open && drawing && last.is_none() {
             editor.remember(&w)
         }
@@ -357,10 +383,20 @@ pub async fn sandbox() {
             }
         }
         for _ in 0..clock.due(dt as f64, paused, step) {
-            w.advance(None)
+            gameplay::advance(&mut w, None);
+            log.record(&w);
+        }
+        if let Some(p) = &mut probe {
+            p.simulated(&mut w, &clock);
         }
         canvas.render(&w, (0, 0), (0, 0), None);
+        if let Some(p) = &mut probe {
+            p.rendered();
+        }
         canvas.draw(&texture, v(20., 76.), v(960., 540.));
+        if let Some(p) = &mut probe {
+            p.submitted();
+        }
         if let Some((a, b)) = preview {
             let start = a.min(b) - V::splat(radius);
             let dim = (a - b).abs() + V::splat(radius * 2. + 1.);
@@ -376,16 +412,32 @@ pub async fn sandbox() {
         if editor.open {
             editor.draw(&w, pointer, v(area.x, area.y))
         }
-        if area.contains(m) {
+        if over_world {
             let (name, ink) = canvas.inspect(cell(pointer.clamp(V::ZERO, xy(w.size) - V::ONE)));
             panel(Rect::new(806., 724., 168., 30.), PANEL);
             panel(Rect::new(813., 732., 14., 14.), ink);
             draw_rectangle_lines(813., 732., 14., 14., 2., color(DIM));
-            fit(name, Rect::new(832., 724., 140., 30.), 16, AMBER);
+            let object = log
+                .open
+                .then(|| {
+                    w.rigid
+                        .parts
+                        .iter()
+                        .find_map(|(&h, b)| w.rigid.contains(h, b, pointer).then_some(b.id()))
+                })
+                .flatten();
+            let label = object.map(|id| format!("{name} #{}", id.get()));
+            fit(
+                label.as_deref().unwrap_or(name),
+                Rect::new(832., 724., 140., 30.),
+                16,
+                AMBER,
+            );
             if editor.painting() {
                 draw_circle_lines(m.x, m.y, radius * 3., 1.5, color(palette(active)))
             }
         }
+        monitor.draw(&w, None, m, !paused);
         frames += 1;
         if is_key_pressed(KeyCode::Escape) {
             break;
@@ -396,22 +448,17 @@ pub async fn sandbox() {
             break;
         }
         next_frame().await;
+        monitor.record(probe);
     }
 }
-fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize) -> bool {
+fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize, progress: &mut progress::Progress) -> bool {
     use crate::regions::{Region, REGIONS};
     draw_rectangle(0., 0., 1152., 648., color(0x060e19).with_alpha(0.74));
 
     frame(Rect::new(106., 46., 940., 556.));
     logo(132., 65.);
     text("Field kit", 184., 63., 27, LIGHT);
-    text(
-        "Travel restores health and preserves your changes.",
-        310.,
-        70.,
-        17,
-        DIM,
-    );
+    progress.header(g, mouse);
     if button(Rect::new(932., 63., 88., 32.), "Close", false, mouse) {
         return true;
     }
@@ -477,13 +524,14 @@ fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize) -> bool {
 
 pub async fn expedition(seed: u32) {
     let mut frames = 0;
-    let mut g = Mine::new(seed);
+    prevent_quit();
+    let (mut progress, mut g, resumed) = progress::Progress::start(seed);
     let mut canvas = Canvas::new(g.zoom.size());
     let mut texture = canvas.texture();
     let display = xy(DISPLAY);
     let bg = Canvas::background(seed);
     let mut clock = Clock::default();
-    let mut paused = arg("--paused");
+    let mut paused = resumed || arg("--paused");
     let mut queued = None;
     let mut kick_mode = false;
     let mut kick = None;
@@ -496,9 +544,51 @@ pub async fn expedition(seed: u32) {
     if arg("--prefabs") {
         field.start(&mut g, &mut canvas, &mut texture);
     }
-    let mut target = START + v(40., 0.);
+    let mut target = g.pos + v(40., 0.);
+    let mut monitor = performance::Monitor::new(Rect::new(0., 0., display.x, display.y));
     loop {
+        let frame_start = std::time::Instant::now();
         let m = ui(v(1152., 716.));
+        let escape = is_key_pressed(KeyCode::Escape);
+        if is_quit_requested() || (escape && !field.open && !kit && !progress.modal()) {
+            if timber_stroke {
+                g.world.release();
+                g.world.rebuild();
+                timber_stroke = false;
+            }
+            if progress.closing(&g) {
+                break;
+            }
+            next_frame().await;
+            continue;
+        }
+        if progress.modal() {
+            attacking = false;
+            queued = None;
+            kick = None;
+            mine_frame(&g, &mut canvas, &bg, target);
+            canvas.draw(&texture, V::ZERO, display);
+            match progress.dialog(&g, m) {
+                progress::Action::Quit => break,
+                progress::Action::Restart => {
+                    monitor.clear();
+                    g = Mine::new(seed);
+                    progress.restarted();
+                    canvas = Canvas::new(g.zoom.size());
+                    texture = canvas.texture();
+                    clock = Clock::default();
+                    target = g.pos + v(40., 0.);
+                    paused = true;
+                    kit = false;
+                    paint_at = 0;
+                    tool = 6;
+                    kick_mode = false;
+                }
+                progress::Action::Stay => {}
+            }
+            next_frame().await;
+            continue;
+        }
         if field.open {
             mine_frame(&g, &mut canvas, &bg, target);
             canvas.draw(&texture, V::ZERO, display);
@@ -512,11 +602,15 @@ pub async fn expedition(seed: u32) {
             next_frame().await;
             continue;
         }
-        let inside = point_in(m, display) && !kit;
         let click = is_mouse_button_pressed(MouseButton::Left);
         let down = g.health == 0;
         panel(Rect::new(0., 648., 1152., 68.), PANEL);
         panel(Rect::new(0., 648., 1152., 2.), LINE);
+        monitor.toggle(Rect::new(441., 654., 84., 29.), m);
+        if !kit {
+            monitor.slide(m);
+        }
+        let inside = point_in(m, display) && !kit && !monitor.covers(m);
         if button(Rect::new(12., 655., 123., 29.), "Field kit", kit, m) && !down {
             kit = !kit;
             attacking = false;
@@ -615,7 +709,10 @@ pub async fn expedition(seed: u32) {
             kick = None;
         }
         let key = is_key_down;
+        let running = !paused && !kit && !down;
+        let mut probe = monitor.begin(frame_start, &mut g.world, running);
         for _ in 0..clock.due(get_frame_time() as f64, paused || kit, false) {
+            let before = g.origin;
             let mut aim = queued
                 .take()
                 .or_else(|| (!kick_mode && inside && attacking).then_some(target));
@@ -645,10 +742,25 @@ pub async fn expedition(seed: u32) {
                         .then_some(target)
                 }),
                 aim,
-            })
+            });
+            if let Some(p) = &mut probe {
+                p.streamed(before, &g);
+            }
+        }
+        if let Some(p) = &mut probe {
+            p.simulated(&mut g.world, &clock);
         }
         mine_frame(&g, &mut canvas, &bg, target);
+        if let Some(p) = &mut probe {
+            p.rendered();
+        }
         canvas.draw(&texture, V::ZERO, display);
+        if let Some(p) = &mut probe {
+            p.submitted();
+        }
+        if !kit {
+            monitor.draw(&g.world, Some(g.active_chunks()), m, running);
+        }
         if g.health == 0 {
             panel(Rect::new(377., 250., 398., 150.), PANEL);
             fit("Miner down", Rect::new(377., 267., 398., 42.), 32, LIGHT);
@@ -661,7 +773,7 @@ pub async fn expedition(seed: u32) {
                 g.home()
             }
         }
-        if kit && field_kit(&mut g, m, &mut tool) {
+        if kit && field_kit(&mut g, m, &mut tool, &mut progress) {
             kit = false;
             kick_mode = false;
             paint_at = 0;
@@ -700,20 +812,20 @@ pub async fn expedition(seed: u32) {
         }
         let pos = g.pos - START;
         text(&g.health.to_string(), 270., 660., 16, LIGHT);
-        text(
+        fit(
             &format!("X {:.0}    Y {:.0}", pos.x, pos.y),
-            315.,
-            660.,
+            Rect::new(302., 654., 134., 29.),
             16,
             DIM,
         );
-        text(&format!("{} fps", get_fps()), 460., 660., 16, DIM);
         let brush_hint = format!("Left  {}     Field kit  Change tool or travel", TOOLS[tool]);
+        let pause_hint;
         fit(
             if kit {
                 "Field kit open"
             } else if paused {
-                "Paused"
+                pause_hint = progress.pause_hint();
+                &pause_hint
             } else if g.blocked || g.world.overflow {
                 "Simulation capacity reached"
             } else if kick_mode {
@@ -747,12 +859,8 @@ pub async fn expedition(seed: u32) {
                 TEAL,
             );
         }
-        if is_key_pressed(KeyCode::Escape) {
-            if kit {
-                kit = false
-            } else {
-                break;
-            }
+        if escape {
+            kit = false;
         }
         frames += 1;
         if frames == 32 && arg("--capture") {
@@ -761,6 +869,7 @@ pub async fn expedition(seed: u32) {
             break;
         }
         next_frame().await;
+        monitor.record(probe);
     }
 }
 pub fn snapshot(mine: bool, seed: u32) {
@@ -828,7 +937,7 @@ pub fn stress(fps: i64) {
             if let Some(c) = p {
                 w.cut(xy(c), 9., Tool::Blast)
             }
-            w.advance(None)
+            gameplay::advance(&mut w, None);
         }
         canvas.render(&w, (0, 0), (0, 0), None);
         std::hint::black_box(&canvas.rgb);

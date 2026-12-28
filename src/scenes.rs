@@ -89,7 +89,7 @@ pub const FIELD_TOOLS: [usize; BRUSH.len()] = [
 pub fn tool_page(k: usize) -> usize {
     PAGES.iter().position(|p| p.contains(&k)).unwrap_or(0)
 }
-pub const EXPERIMENTS: [(&str, usize, &str); 18] = [
+pub const EXPERIMENTS: [(&str, usize, &str); 19] = [
     (
         "Breakwater",
         6,
@@ -179,6 +179,11 @@ pub const EXPERIMENTS: [(&str, usize, &str); 18] = [
         "Steam balance",
         10,
         "Steam lifts the left bell. Add steam under the right bell to tip the beam back.",
+    ),
+    (
+        "Impact sluice",
+        0,
+        "The falling stone hits the switch and releases the hatch. Try removing the stone first.",
     ),
 ];
 pub const PARAMS: [(&str, f32, f32); 6] = [
@@ -328,6 +333,61 @@ fn steam_balance(w: &mut World) {
     }
 }
 
+fn impact_sluice(w: &mut World) {
+    // An upper reservoir, a catch basin and the switch tower.
+    for x in [19, 165] {
+        w.rect(x, 12, 7, 76, WALL);
+        w.rect(x - 3, 8, 13, 5, ROCK);
+        w.rect(x, 88, 7, 49, WOOD);
+        w.rect(x - 4, 135, 15, 45, ROCK);
+        for i in 0..20 {
+            let d = if x == 19 { i } else { -i };
+            w.rect(x + d, 107 - i, 7, 1, WOOD);
+        }
+    }
+    w.rect(26, 79, 48, 9, WALL);
+    w.rect(117, 79, 48, 9, WALL);
+    w.rect(15, 171, 161, 9, ROCK);
+    w.fill(29, 29, 133, 47, Water);
+
+    for x in [218, 282] {
+        w.rect(x, 23, 7, 132, WOOD);
+        w.rect(x - 3, 18, 13, 6, ROCK);
+        w.rect(x - 5, 154, 17, 26, ROCK);
+    }
+    w.rect(227, 123, 53, 9, ROCK);
+    w.rect(248, 104, 11, 19, WALL);
+    w.rect(249, 132, 9, 36, WOOD);
+    w.rect(234, 168, 39, 12, ROCK);
+    let mut part = |cells, stone, pivot, target| {
+        let mut b = Piece::new(cells, stone);
+        b.pivot = pivot;
+        b.target = target;
+        let id = b.id();
+        let pos = b.origin;
+        w.rigid.insert(
+            b,
+            solids::Pose {
+                pos,
+                ..Default::default()
+            },
+        );
+        id
+    };
+    let plank = |x: i32, y: i32| {
+        (x..x + 43)
+            .flat_map(|i| (y..y + 9).map(move |j| (i, j)))
+            .collect()
+    };
+    let hatch = part(plank(74, 79), false, Some((95, 83)), None);
+    part(plank(232, 91), false, Some((253, 95)), Some(hatch));
+    let weight = (242..=264)
+        .flat_map(|x| (29..=51).map(move |y| (x, y)))
+        .filter(|&(x, y)| (x - 253) * (x - 253) + (y - 40) * (y - 40) <= 121)
+        .collect();
+    part(weight, true, None, None);
+}
+
 pub fn scene(n: usize) -> World {
     let mut w = World::new((320, 180), 7);
     match n {
@@ -475,6 +535,7 @@ pub fn scene(n: usize) -> World {
         }
         17 => waterwheel(&mut w),
         18 => steam_balance(&mut w),
+        19 => impact_sluice(&mut w),
         _ => panic!("invalid scene"),
     };
     w.release();

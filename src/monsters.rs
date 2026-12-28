@@ -7,7 +7,7 @@ use crate::{
 use std::collections::HashMap;
 use Species::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Species {
     Tick,
@@ -64,7 +64,7 @@ impl Species {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Monster {
     pub kind: Species,
     pub pos: V,
@@ -85,17 +85,18 @@ pub struct Monster {
     grounded: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Shot {
     pub pos: V,
     pub vel: V,
     pub material: Kind,
     life: u16,
 }
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Wildlife {
     pub mobs: Vec<Monster>,
     pub shots: Vec<Shot>,
+    #[serde(with = "crate::mine::save::cell_map")]
     frozen: HashMap<Cell, Vec<Monster>>,
     pub kills: u32,
 }
@@ -483,6 +484,28 @@ impl Monster {
     }
 }
 impl Wildlife {
+    pub(crate) fn valid(&self) -> bool {
+        let valid_mob = |m: &Monster| {
+            (1..=m.kind.health()).contains(&m.hp)
+                && [m.pos, m.home, m.last_seen]
+                    .iter()
+                    .all(|p| p.abs().max_element() <= 20_000_000. && p.is_finite())
+                && m.vel.length() < 10000.
+                && m.aim.length() < 10000.
+                && m.facing.abs() <= 1.
+                && m.phase.is_finite()
+        };
+        self.mobs.iter().all(valid_mob)
+            && self.frozen.iter().all(|(&k, mobs)| {
+                mobs.iter()
+                    .all(|m| valid_mob(m) && cell(m.pos / xy((CW, CH))) == k)
+            })
+            && self
+                .shots
+                .iter()
+                .all(|s| s.life > 0 && point_in(s.pos, xy(mine::SIZE)) && s.vel.length() < 10000.)
+            && self.kills < u32::MAX
+    }
     pub fn shift(&mut self, old: V, next: V, size: V, keys: &std::collections::HashSet<Cell>) {
         let delta = old - next;
         let mut active = vec![];

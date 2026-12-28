@@ -68,6 +68,11 @@ impl Tile {
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Body {
+    // A live move keeps identity. Copies and files use local references instead.
+    #[serde(skip)]
+    source_id: Option<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<usize>,
     // Original, unrotated material coordinates for fracture and axle attachment.
     cells: Vec<Cell>,
     stone: bool,
@@ -158,11 +163,24 @@ impl Blueprint {
             let mut cells: Vec<_> = b.cells.iter().copied().collect();
             cells.sort_unstable();
             bodies.push(Body {
+                source_id: Some(b.id()),
+                target: None,
                 pose,
                 cells,
                 stone: b.stone,
                 pivot: b.pivot,
             });
+        }
+        let indices: std::collections::HashMap<_, _> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.source_id.unwrap(), i))
+            .collect();
+        for body in &mut bodies {
+            let h = w.rigid.handle(body.source_id.unwrap()).unwrap();
+            body.target = w.rigid.parts[&h]
+                .target
+                .and_then(|id| indices.get(&id).copied());
         }
         Ok(Self {
             version: 1,
@@ -240,7 +258,12 @@ impl Blueprint {
             }
         }
         let mut budget = 4_000_000;
-        for b in &self.bodies {
+        for (index, b) in self.bodies.iter().enumerate() {
+            if b.target
+                .is_some_and(|i| i >= self.bodies.len() || i == index)
+            {
+                return Err("Invalid object link");
+            }
             if b.cells.is_empty()
                 || b.cells.len() > 1_048_576
                 || b.cells
@@ -290,10 +313,10 @@ impl Blueprint {
         if let Some(params) = self.settings {
             w.params = params
         }
-        self.insert(&mut w, (0, 0));
+        self.insert(&mut w, (0, 0), false);
         w
     }
-    fn insert(&self, w: &mut World, at: Cell) {
+    fn insert(&self, w: &mut World, at: Cell, moving: bool) {
         for &((x, y), t) in &self.terrain {
             w.set((at.0 + x, at.1 + y), t.id());
         }
@@ -301,12 +324,25 @@ impl Blueprint {
             q.p += xy(at);
             q
         }));
+        let mut handles = Vec::with_capacity(self.bodies.len());
         for b in &self.bodies {
-            let mut piece = Piece::new(b.cells.iter().copied().collect(), b.stone);
-            piece.pivot = b.pivot;
             let mut pose = b.pose;
             pose.pos += xy(at);
-            w.rigid.insert(piece, pose);
+            if moving {
+                let h = w.rigid.handle(b.source_id.unwrap()).unwrap();
+                let piece = w.rigid.suspend(h);
+                w.rigid.resume(piece, pose);
+            } else {
+                let mut piece = Piece::new(b.cells.iter().copied().collect(), b.stone);
+                piece.pivot = b.pivot;
+                handles.push(w.rigid.insert(piece, pose));
+            }
+        }
+        for (&h, b) in handles.iter().zip(&self.bodies) {
+            if let Some(i) = b.target {
+                let target = w.rigid.parts[&handles[i]].id();
+                w.rigid.parts.get_mut(&h).unwrap().target = Some(target);
+            }
         }
         w.rebuild();
     }
@@ -325,10 +361,21 @@ impl Blueprint {
         if !dst.fits(w.size) {
             return Err("Outside the world");
         }
+        if source.is_some_and(|a| !a.fits(w.size)) {
+            return Err("Invalid source area");
+        }
+        let mut moving = 0;
         for (&h, b) in &w.rigid.parts {
             let pose = w.rigid.pose(h);
-            if source.is_some_and(|a| a.body(b, pose) == (true, false)) {
-                continue;
+            if let Some(a) = source {
+                match a.body(b, pose) {
+                    (true, false) if self.bodies.iter().any(|s| s.source_id == Some(b.id())) => {
+                        moving += 1;
+                        continue;
+                    }
+                    (true, _) => return Err("Selection changed. Select these parts again."),
+                    _ => {}
+                }
             }
             if dst.body(b, pose).0
                 || b.prop
@@ -337,6 +384,9 @@ impl Blueprint {
             {
                 return Err("Blocked by another moving part");
             }
+        }
+        if source.is_some() && moving != self.bodies.len() {
+            return Err("A selected part moved or broke");
         }
         if w.p.len() + self.particles.len() > LIMIT {
             let remaining =
@@ -354,14 +404,14 @@ impl Blueprint {
     pub fn place(&self, w: &mut World, at: Cell, source: Option<Area>) -> Result<(), &'static str> {
         self.check_placement(w, at, source)?;
         if let Some(a) = source {
-            a.clear(w)?;
+            a.clear_material(w);
         }
         let dst = Area {
             origin: at,
             size: self.size,
         };
         dst.clear_material(w);
-        self.insert(w, at);
+        self.insert(w, at, source.is_some());
         Ok(())
     }
 }

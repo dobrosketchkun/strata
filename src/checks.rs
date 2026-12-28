@@ -7,7 +7,7 @@ use crate::{
 };
 pub fn run(w: &mut World, n: usize) {
     for _ in 0..n {
-        w.advance(None);
+        gameplay::advance(w, None);
         assert!(!w.overflow);
         assert!(w
             .p
@@ -61,55 +61,8 @@ pub fn scenes() {
         }
     }
 }
-pub fn benchmark(seed: u32) {
-    use std::time::Instant;
-    let mut g = Mine::new(seed);
-    let bg = view::Canvas::background(seed);
-    let mut canvas = view::Canvas::new(VIEW);
-    let at = START + v(-344., -401.);
-    let origin = cell((at / xy((terrain::CW, terrain::CH))).floor());
-    assert!(g.shift((origin.0 - GRID.0 / 2, origin.1 - GRID.1 / 2)));
-    g.pos = at;
-    g.camera = at - v(0., 13.);
-    g.hover = true;
-    g.grace = 2000;
-    g.world.cut(at - g.origin - V::Y * 5., 12., Blast);
-    for _ in 0..60 {
-        g.advance(Input::default());
-    }
-    for (phase, n) in [("idle", 120), ("blast", 240), ("flight", 360)] {
-        let (mut sim, mut render, mut shifts) = (0., 0., 0);
-        let mut samples = Vec::new();
-        let mut over = 0;
-        for i in 0..n {
-            let before = g.origin;
-            let direction = if phase == "flight" {
-                v(-0.8, -0.6)
-            } else {
-                V::from_angle(i as f32 * 0.06)
-            };
-            let target = g.pos + direction * 80.;
-            let start = Instant::now();
-            g.advance(Input {
-                aim: (phase != "idle").then_some(target),
-                fly: (phase == "flight").then_some(target),
-                ..Default::default()
-            });
-            let step = start.elapsed().as_secs_f64() * 1000.;
-            shifts += usize::from(before != g.origin);
-            view::mine_frame(&g, &mut canvas, &bg, target);
-            std::hint::black_box(&canvas.rgb);
-            let frame = start.elapsed().as_secs_f64() * 1000.;
-            samples.push(frame);
-            sim += step;
-            render += frame - step;
-            over += usize::from(frame > 1000. / 60.);
-        }
-        samples.sort_by(f64::total_cmp);
-        println!("{phase}  {} particles, {} bodies, {shifts} shifts | sim {:.2} draw {:.2} ms | p50 {:.2} p95 {:.2} p99 {:.2} max {:.2} ms | {over}/{n} over 16.67 ms",
-            g.world.p.len(),g.world.rigid.parts.len(),sim/n as f64, render/n as f64,samples[n/2],samples[n*95/100],samples[n*99/100],samples[n-1]);
-    }
-}
+mod bench;
+pub use bench::benchmark;
 pub fn expedition() {
     let mut g = Mine::new(37);
     assert!(!g.solid(START));

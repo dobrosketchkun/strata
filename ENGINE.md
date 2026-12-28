@@ -46,25 +46,79 @@ The [blueprint module](engine/src/blueprint.rs) captures a whole lab scene or a 
 
 The JSON format has a version number and named materials. It supports lab terrain, particles and breakable rigid parts with axles. Expedition-specific props, creatures and chain assemblies are outside the format. A scene is an initial design and does not resume an entire simulation.
 
+## Gameplay API
+
+[Events and commands](engine/src/events.rs) connect the simulation to the host. The desktop [gameplay module](src/gameplay.rs) implements the impact switch for both applications. The engine knows about objects, links and joints. The host decides what a hit should do.
+
+- `Piece::id()` returns a process-local `ObjectId`. Use `world.pose(id)` to query an active object. For streaming, `Rigid::suspend` and `resume` preserve identity without reporting destruction or creation.
+- Read `world.events()` after each `advance`, including every catch-up tick. The slice lasts until the next advance. Commands apply immediately. Their events appear in the next completed batch. Positions are local to the active window at event time.
+- Events cover creation, new rigid contacts, ignition, fracture, removal and axle release. A fracture retires the original ID and reports IDs for the new rigid fragments. Individual particles and static terrain have no object IDs.
+- `world.apply(Command::ReleaseAxle(id))`, `Command::Impulse` and `Command::Remove` return false if the object is unavailable. The switch rule requires a surviving switch and an active, pinned target. Hits on an unloaded connection are not replayed later.
+- `Piece::target` holds one optional reference. Version 1 JSON stores it as a zero-based index in the local body list, only when both ends were captured. Existing files with no links remain valid. Moves keep identity. Copies, scene loads, undo and test runs instantiate fresh IDs. Stopping a playtest restores the original world.
+
+## Expedition saves
+
+[Checkpoint storage](src/mine/save.rs) belongs to the Expedition host. Format 1 begins with `STRATA` and a little-endian version. Each subsequent block has a byte count and CRC32. A compressed JSON manifest lists dormant chunk coordinates, the active window origin, the miner, wildlife, rigid geometry, poses, attachments, timers, heat and random generator state. The active terrain and particles follow in solver order, then one compressed page per dormant chunk. Active and pending data take precedence over stale cache files.
+
+On load the host validates the manifest and pages, creates a private streaming cache and rebuilds the collision geometry and joints. A shared index across active and frozen pieces lets it reconnect links using fresh object IDs. Rapier contact history and solver caches are rebuilt, so future motion can diverge slightly. A checkpoint is independent of the Workshop files used to build the scene.
+
+Writes use a per-seed lock and a temporary file in the save directory. The host flushes, syncs and reloads the candidate before replacing the primary. A separate atomic replacement keeps the previous valid checkpoint as a backup. Recovery leaves that backup intact. Unknown versions disable writing for the session.
+
+## Performance measurements
+
+Set `world.timings = Some(Default::default())` before a batch of ticks. Read and clear it with `world.timings.take()` afterwards. [Phase timings](engine/src/profile.rs) accumulate elapsed milliseconds across all three particle substeps and any catch-up ticks. Measuring around whole passes includes time waiting for parallel workers. The default is off.
+
+The [desktop measurements](src/perf.rs) use the same frame samples and nearest-rank percentiles for the [live monitor](src/app/performance.rs) and [headless benchmark](src/checks/bench.rs). The live frame ends when the next frame starts. The host measures chunk streaming separately from solver work. Clock diagnostics expose the backlog and time dropped by the latest scheduling decision. See the [monitor guide](README.md#performance-monitor).
+
+### Initial paced measurements
+
+Three runs of `expedition.bat --bench --paced` used seed 37, a Windows x86-64 release build and eight Rayon workers on an AMD Ryzen 7 5800H. Each column reports the median of the three run results. Frames include pacing sleep and exclude the desktop interface and GPU presentation.
+
+| Scenario | Simulated ticks | p95 frame | p99 frame | Simulated seconds per wall second |
+| --- | ---: | ---: | ---: | ---: |
+| Hover | 120 | 17.31 ms | 24.90 ms | 0.996 |
+| Repeated blasts | 240 | 17.29 ms | 19.16 ms | 0.998 |
+| Flight and blasts | 360 | 17.24 ms | 20.35 ms | 0.999 |
+| Dam break | 180 | 24.38 ms | 33.23 ms | 0.995 |
+
+The first run had a severe stall during hover, with a 608 ms maximum frame and 2.88 seconds dropped. The two repeats dropped no time. The cause of the stall is unresolved. Across runs, the flood spent 9.63–12.45 ms per frame on density and force calculations combined. Flight crossed six window boundaries each time and peak streaming time ranged from 5.99 to 8.66 ms. These are useful targets for optimization. A separate paired 16-particle test measured a median 1.19 microseconds per tick for timing and sample collection, excluding the overlay.
+
+### Particle neighbor reuse
+
+The [particle solver](engine/src/fluid.rs) visits the grid during the density pass and keeps nearby particle indices in traversal order. Positions remain fixed until integration, so the force pass can reuse that list within the same substep. A water particle surrounded exclusively by water uses the same pressure and viscosity calculation without the material checks. The solver rebuilds the grid after each integration and skips the density pass when neither liquid nor wind is present.
+
+Each record holds density and up to 29 contacts in 64 bytes. The extra scratch space at 60,000 particles is about 3.4 MiB relative to storing density alone. Air, dry grains without a density calculation, crowded particles and input slices beyond the 16-bit index range use a full grid search. A separate dam test sampled 390,600 particle neighborhoods over 18 frames. Only 38.7% fit in the initial 13-contact record, while 97.6% fit in the 29-contact record. The original and revised dam simulations matched through 210 ticks.
+
+The following comparison alternated the previous and revised release builds on the same Ryzen 7 5800H with eight workers and seed 37. Each entry is the median of three runs of `expedition.bat --bench`. These uncapped CPU frame times include one tick and one pixel render. They exclude the pacing sleep used in the earlier table.
+
+| Scenario | Previous p50 | Revised p50 | Previous p95 | Revised p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Hover | 7.18 ms | 7.27 ms | 8.71 ms | 9.93 ms |
+| Repeated blasts | 7.91 ms | 7.00 ms | 10.95 ms | 10.45 ms |
+| Flight and blasts | 7.62 ms | 7.31 ms | 10.94 ms | 11.10 ms |
+| Dam break | 10.38 ms | 7.22 ms | 13.48 ms | 10.53 ms |
+
+The clearest gain was the dam break. The median combined density and force cost fell from 7.98 to 5.05 ms per frame. Hover and flight still had slower frames at the 95th percentile. Separate paired solver tests showed little change for dry sand and smoke.
+
 ## Recommended roadmap
 
-The first milestone covers building and sharing machines. Next, connect machines to gameplay through stable IDs and events, and add repeatable performance measurements.
+The Workshop, gameplay API, Expedition checkpoints and performance monitor are available. Use measurements to prioritize simulation improvements before adding more rendering work.
 
 | Priority | Build | Acceptance test |
 | --- | --- | --- |
 | 1 | **Scene files and an editor.** First version available in the Workshop. | Build the waterwheel with the mouse, save it and place two copies in Expedition. Cutting one axle leaves the other working. |
-| 2 | **A gameplay API.** Give objects stable IDs. Collect creation, collision, ignition, fracture and removal events per tick. Move game rules behind commands and events. | Make a gate open on impact using game code. No change to the particle solver or Rapier wrapper is needed. |
-| 3 | **Durable saves.** Separate initial scene data from running state. Version the format, validate loads and make writes recoverable. Save changed chunks, actors, timers, moving pieces, joints and player state. | Break a chain, leave a spinning wheel behind, quit and resume. Check the chain, angle, motion and player state after returning. |
-| 4 | **Performance tools.** Show time per simulation phase, draw time, active chunks, body counts, particle pressure on capacity and dropped simulation time. Track representative runs throughout development. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
+| 2 | **A gameplay API.** First version available for rigid objects and material ignition. | Make a gate open on impact using game code. No change to the particle solver or Rapier wrapper is needed. |
+| 3 | **Durable saves.** Expedition saves per seed, verifies each checkpoint and keeps a backup. | Break a chain, leave a spinning wheel behind, quit and resume. Check the chain, angle, motion and player state after returning. |
+| 4 | **Performance tools.** Both applications have a live monitor. Expedition has uncapped and paced CPU benchmarks. | Run a dense flood, repeated blasts and flight across chunk boundaries on a named machine. Report the 95th and 99th percentile frame times and simulated seconds per real second. |
 | 5 | **Presentation and distribution.** Add an asset registry, animation and sound driven by events, lighting, input preferences and a packaged build. | Launch on a clean computer without Cargo. Swap a creature's art and sounds without editing the physics. |
 
-Start collecting performance measurements alongside the first milestone. The current [benchmark and stress runs](README.md#physics-and-verification) provide a baseline. The Expedition benchmark excludes GPU uploads and presentation.
+Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 
-An entity-component system or a scripting language can wait until there is a concrete need. Stable references to placed objects would let game code connect switches, doors and machines.
+An entity-component system or a scripting language can wait until there is a concrete need. The existing impact switch demonstrates how to connect machines with ordinary Rust game code.
 
 ## Limits today
 
-- Expedition caches unloaded terrain and particles in temporary files and keeps moving bodies in memory. Leaving the application discards the run. Distant chunks freeze, and local timber heat outside the active area is lost.
+- Distant chunks freeze, and local timber heat outside the active area is lost. Saving and verifying a checkpoint takes time proportional to the explored area. There is no periodic autosave.
 - A world has a 60,000-particle budget. Sustained overload can slow simulated time. Seeds control generation but do not guarantee bit-for-bit replay.
 - Steam rises, collides and condenses. A closed pressure vessel would require a gas pressure and heat model.
-- Built-in experiment layouts are Rust functions. User designs live in JSON files. Edits in Expedition last for the current session.
+- Built-in experiment layouts are Rust functions. User designs live in JSON files. Expedition saves placed copies as part of the world.

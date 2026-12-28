@@ -79,6 +79,8 @@ impl Canvas {
             44 => "Etchant glob",
             45 => "Frost shard",
             46 => "Burning oil glob",
+            47 => "Impact link",
+            48 => "Impact switch",
             id => NAMES[(id - PARTICLE_ID) as usize],
         };
         (name, self.rgb[i])
@@ -362,10 +364,19 @@ impl Canvas {
         for k in width + 1..self.rgb.len() - width - 1 {
             if k % width != 0
                 && k % width != width - 1
+                && !self.wet[k]
                 && ((self.wet[k - 1] && self.wet[k + 1])
-                    || (self.wet[k - width] && self.wet[k + width]))
+                    || (self.wet[k - width] && self.wet[k + width])
+                    || (self.wet[k - width - 1]
+                        && self.wet[k - width + 1]
+                        && self.wet[k + width - 1]
+                        && self.wet[k + width + 1]))
             {
-                self.rgb[k] = if bg.is_some() { 0x13739e } else { 0x2781cf };
+                self.rgb[k] = if bg.is_some() {
+                    0x13739e
+                } else {
+                    tint(COLORS[Water as usize], ((k * 17) % 29) as f32 - 14.)
+                };
                 self.ids[k] = PARTICLE_ID + Water as u8
             }
         }
@@ -511,7 +522,30 @@ impl Canvas {
                 self.put((i, j), c, m)
             }
         }
+        // Signal wires are drawn behind both bodies, independently of map order.
+        for (&h, source) in &w.rigid.parts {
+            let Some(target) = source.target.and_then(|id| w.rigid.handle(id)) else {
+                continue;
+            };
+            let b = &w.rigid.parts[&target];
+            let Some(axle) = b.pivot else { continue };
+            let pose = w.rigid.pose(target);
+            let a = w.rigid.pose(h).pos - xy(offset);
+            let end = pose.pos + pose.rotate(center(axle) - b.origin) - xy(offset);
+            let steps = a.distance(end).ceil().max(1.) as i32;
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let p = a.lerp(end, t) + V::Y * 32. * t * (1. - t);
+                let (x, y) = cell(p);
+                self.put((x, y + 1), 0x553521, 47);
+                self.put((x, y), if i % 7 < 3 { 0xffdc89 } else { 0xbf7136 }, 47);
+            }
+        }
         for (&h, piece) in &w.rigid.parts {
+            let linked = piece
+                .target
+                .and_then(|id| w.rigid.handle(id))
+                .is_some_and(|target| w.rigid.parts[&target].pivot.is_some());
             let s = w.rigid.pose(h);
             let pos = s.pos - xy(offset);
             if let Some(prop) = piece.prop {
@@ -556,10 +590,23 @@ impl Canvas {
                         }
                         let (a, b) = local;
                         let m = if piece.stone { ROCK } else { WOOD };
+                        if linked && !piece.cells.contains(&(a, b - 1)) {
+                            self.put(
+                                (x, y),
+                                if a.rem_euclid(6) < 3 {
+                                    0xffcd58
+                                } else {
+                                    0x4c3431
+                                },
+                                48,
+                            );
+                            continue;
+                        }
                         if let Some((cx, cy)) = piece.pivot {
                             let d2 = (cx - a).pow(2) + (cy - b).pow(2);
                             if d2 <= 20 {
                                 let brass = match d2 {
+                                    0..=2 if linked => 0x6effd0,
                                     0..=2 => 0x263340,
                                     3..=6 => 0xa36330,
                                     7..=12 => 0xffcf70,

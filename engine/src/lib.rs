@@ -13,7 +13,10 @@
 //! assert_eq!(world.tick, 1);
 //! ```
 pub mod blueprint;
+pub mod events;
+pub use events::{Command, Event, Fuel, ObjectId};
 pub mod fluid;
+pub mod profile;
 pub mod props;
 pub mod solids;
 pub mod world;
@@ -43,16 +46,30 @@ pub fn point_in(p: V, size: V) -> bool {
     p.x >= 0. && p.y >= 0. && p.x < size.x && p.y < size.y
 }
 #[derive(Default)]
-pub struct Clock(f64);
+pub struct Clock {
+    pending: f64,
+    dropped: f64,
+}
 impl Clock {
+    /// Remaining whole and fractional ticks after the last scheduling decision.
+    pub fn pending(&self) -> f64 {
+        self.pending.max(0.)
+    }
+    /// Seconds discarded by the backlog cap on the most recent call.
+    pub fn dropped(&self) -> f64 {
+        self.dropped
+    }
     pub fn due(&mut self, dt: f64, paused: bool, step: bool) -> usize {
+        self.dropped = 0.;
         if paused || step {
-            self.0 = 0.;
+            self.pending = 0.;
             return step as usize;
         }
-        self.0 = (self.0 + 60. * dt).min(12.);
-        let n = ((self.0 + 1e-8) as usize).min(4);
-        self.0 -= n as f64;
+        let requested = self.pending + 60. * dt;
+        self.dropped = (requested - 12.).max(0.) / 60.;
+        self.pending = requested.min(12.);
+        let n = ((self.pending + 1e-8) as usize).min(4);
+        self.pending -= n as f64;
         n
     }
 }

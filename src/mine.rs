@@ -6,6 +6,7 @@ use crate::{
     *,
 };
 use rayon::prelude::*;
+pub(crate) mod save;
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
@@ -27,7 +28,7 @@ pub const HOME: Cell = (
 );
 pub const DISPLAY: Cell = (1152, 648);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Zoom {
     #[default]
     Wide,
@@ -74,35 +75,58 @@ fn file(dir: &tempfile::TempDir, (x, y): Cell) -> PathBuf {
 }
 impl Page {
     fn store(&self, path: PathBuf) -> io::Result<()> {
-        let mut bytes = self.cells.clone();
-        for q in &self.p {
+        fs::write(path, Self::encode(&self.cells, &self.p))
+    }
+    fn encode(cells: &[u8], particles: &[Particle]) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(cells.len() + 26 * particles.len());
+        bytes.extend_from_slice(cells);
+        for q in particles {
             bytes.extend([q.kind as u8, q.tag]);
             for x in [q.p.x, q.p.y, q.vel.x, q.vel.y, q.life, q.exposure] {
                 bytes.extend(x.to_le_bytes())
             }
         }
-        fs::write(path, lz4_flex::compress_prepend_size(&bytes))
+        lz4_flex::compress_prepend_size(&bytes)
     }
     fn load(path: PathBuf) -> io::Result<Self> {
-        let raw =
-            lz4_flex::decompress_size_prepended(&fs::read(path)?).map_err(io::Error::other)?;
-        if raw.len() < AREA || !(raw.len() - AREA).is_multiple_of(26) {
-            return Err(io::Error::other("invalid page"));
+        Self::decode(&fs::read(path)?, (CW, CH))
+    }
+    fn decode(bytes: &[u8], size: Cell) -> io::Result<Self> {
+        let area = (size.0 * size.1) as usize;
+        let raw = save::unpack(bytes, area + LIMIT * 26)?;
+        if raw.len() < area
+            || !(raw.len() - area).is_multiple_of(26)
+            || raw[..area].iter().any(|&m| m > WALL)
+        {
+            return Err(save::invalid("invalid page"));
         }
-        let mut p = vec![];
-        for b in raw[AREA..].as_chunks::<26>().0 {
+        let mut p = Vec::with_capacity((raw.len() - area) / 26);
+        for b in raw[area..].as_chunks::<26>().0 {
             let f = |k: usize| f32::from_le_bytes(b[k..k + 4].try_into().unwrap());
-            p.push(Particle {
-                kind: KINDS[b[0] as usize],
+            let q = Particle {
+                kind: *KINDS
+                    .get(b[0] as usize)
+                    .ok_or_else(|| save::invalid("invalid particle kind"))?,
                 tag: b[1],
                 p: v(f(2), f(6)),
                 vel: v(f(10), f(14)),
                 life: f(18),
                 exposure: f(22),
-            })
+            };
+            if !point_in(q.p, xy(size))
+                || q.tag > 7
+                || !q.vel.is_finite()
+                || q.vel.length() > 10000.
+                || !q.life.is_finite()
+                || !q.exposure.is_finite()
+                || (q.kind.grain() && !(0.0..=0.1).contains(&q.life))
+            {
+                return Err(save::invalid("invalid particle"));
+            }
+            p.push(q)
         }
         Ok(Self {
-            cells: raw[..AREA].to_vec(),
+            cells: raw[..area].to_vec(),
             p,
         })
     }
@@ -133,6 +157,8 @@ pub struct Mine {
     pub thrust: bool,
     pub walk: f32,
     pub blocked: bool,
+    /// Wall time spent streaming on the most recent profiled tick.
+    pub(crate) stream_ms: f64,
     cooldown: u32,
     pub boot: Option<(V, usize, bool)>,
     active: HashSet<Cell>,
@@ -142,7 +168,12 @@ pub struct Mine {
 }
 impl Mine {
     pub fn new(seed: u32) -> Self {
-        let mut mine = Self {
+        let mut mine = Self::empty(seed).expect("create temporary mine");
+        assert!(mine.shift(HOME));
+        mine
+    }
+    fn empty(seed: u32) -> io::Result<Self> {
+        Ok(Self {
             wildlife: Default::default(),
             health: 100,
             grace: 0,
@@ -159,15 +190,14 @@ impl Mine {
             thrust: false,
             walk: 0.,
             blocked: false,
+            stream_ms: 0.,
             cooldown: 0,
             boot: None,
             active: HashSet::new(),
             pending: Vec::new(),
-            saved: tempfile::tempdir().expect("create temporary mine"),
+            saved: tempfile::tempdir()?,
             frozen: HashMap::new(),
-        };
-        assert!(mine.shift(HOME));
-        mine
+        })
     }
     pub fn home(&mut self) {
         self.travel(regions::Region::Sump)
@@ -319,7 +349,7 @@ impl Mine {
             } else {
                 s.pos += self.origin;
                 self.frozen.entry(key(s.pos)).or_default().push({
-                    let mut part = w.rigid.remove(h);
+                    let mut part = w.rigid.suspend(h);
                     if let Some(props::Prop::Weight(Some(chain))) = &mut part.prop {
                         chain.anchor += self.origin
                     }
@@ -334,7 +364,7 @@ impl Mine {
                         chain.anchor -= next
                     }
                     s.pos -= next;
-                    w.rigid.insert(b, s);
+                    w.rigid.resume(b, s);
                 }
             }
         }
@@ -360,6 +390,9 @@ impl Mine {
         w.rebuild_shifted(cell(delta));
         true
     }
+    pub fn active_chunks(&self) -> usize {
+        self.active.len()
+    }
     fn center(&mut self) {
         // Stream around the actual view, including camera lag and the look-up offset.
         let d = self.camera - self.origin - xy(SIZE) * 0.5;
@@ -370,7 +403,13 @@ impl Mine {
         if d.y.abs() > CH as f32 * 0.5 + 10. {
             anchor.1 += (d.y / CH as f32).round() as i32
         }
-        self.blocked = !self.shift(anchor)
+        let start = self
+            .world
+            .timings
+            .as_ref()
+            .map(|_| std::time::Instant::now());
+        self.blocked = !self.shift(anchor);
+        self.stream_ms = start.map_or(0., |t| t.elapsed().as_secs_f64() * 1000.);
     }
     pub fn solid(&self, p: V) -> bool {
         let p = p - self.origin;
@@ -524,7 +563,7 @@ impl Mine {
         }
         let player = self.pos - self.origin - v(0., 5.);
         self.wildlife.colliders(&mut self.world);
-        self.world.advance(Some((player, self.vel)));
+        gameplay::advance(&mut self.world, Some((player, self.vel)));
         if let Some((damage, push)) = self.wildlife.tick(&mut self.world, player) {
             if self.grace == 0 {
                 self.health = (self.health - damage).max(0);

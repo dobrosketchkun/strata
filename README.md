@@ -22,7 +22,7 @@ cargo doc --locked -p strata-engine --no-deps --open
 
 ## Matter Lab
 
-Select one of 18 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy and Wilds and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
+Select one of 19 experiments with the mouse wheel, scroll bar or arrow buttons. Switch between Matter, Alchemy and Wilds and hover over a tool to see its effect. Paint with the left button or chisel with the right. Change brush size with the wheel over the tank or the Brush slider. Drag an inert wall to preview its straight segment and release to build it. Erase removes inert walls. Release a timber brush to let unsupported structures fall. Pause, Step and Reset are clickable.
 
 Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sand and heat the resulting ore. Point at a pixel to inspect its material. **Wilds** includes blood, meat, burning oil and six new materials.
 
@@ -46,30 +46,40 @@ Try `run.bat --scene 6 --paused` to start at the Gold foundry. Pour elixir on sa
 | 16 · Solar flare | Sprinkle luminous sun dust on oil to form sparkpowder, then light the trail. |
 | 17 · Waterwheel | Watch the left tank drain onto the paddles. Fill the right tank to brake the wheel and reverse its spin. |
 | 18 · Steam balance | Rising steam pushes up the left bell. Watch the pointer move across the 10° marks. Add steam under the right bell as the first charge condenses. |
+| 19 · Impact sluice | A falling stone strikes the switch on the right. The hatch under the water tank drops open. Remove the stone before testing to keep the tank full. |
 
 Try `run.bat --scene 17 --paused` or `run.bat --scene 18 --paused`. Both machines use breakable timber on a free-turning axle. Chisel off a paddle or puncture a bell to change how it runs. Cut through the center of the brass hub to release it. The steam balance starts with a finite charge of vapor and uses the force of rising particles.
+
+### Inspect a machine
+
+Run `run.bat --scene 19 --editor`. Click **Event log** above the experiment list, then **Test**. The plate on the right has a striped edge and a wire to the hatch. Watch for the collision and the axle release. Click **Stop** to restore the design.
+
+The log keeps 128 recent rows, newest first. Scroll with the mouse wheel or arrows. The left column gives the simulation tick. Hover over a rigid body with the log open to see its ID. The log groups creation and ignition bursts and hides contacts slower than 4 pixels per second. The engine exposes the full event batch for each tick.
 
 ## Workshop
 
 Try `run.bat --editor --scene 17` or click **Editor** at the top of the lab. The simulation pauses while you edit.
 
 1. Click the wooden hub with **Select** to fit a rectangle around the wheel. Alternatively drag a rectangle around terrain, loose bodies and particles together. Include each moving part completely.
-2. Click **Save part**. Choose **New empty scene**, then **Place**. Click in two separate places to stamp independent copies. Right-click to stop placing. Add water over one wheel.
+2. Click **Save part**. Choose **New scene**, then **Place**. Click in two separate places to stamp independent copies. Right-click to stop placing. Add water over one wheel.
 3. Click **Test** to run a temporary copy of your design. **Stop** or **Back to edit** restores the original. **Step** advances the design itself by one tick.
-4. In Expedition open **Field kit → Prefabs** or run `expedition.bat --prefabs`. Use the arrows to find your part. A teal outline means it fits. Click to place copies, then click **Done**. The preview uses Wide zoom. Fly above Pine Ridge for room to place large machines.
+4. In Expedition open **Field kit → Prefabs** or run `expedition.bat --prefabs`. Use the arrows to find your part. A teal outline means it fits. Click to place copies, then click **Done**. The preview uses Wide zoom. Fly above Pine Ridge for room to place large machines. The built-in Watermill and Impact sluice move the miner to the flag on a dry platform. Use **Spawn** before saving your own full-size scenes so the preview can overlap the miner.
 
-**Placement replaces the entire rectangle**, including empty space. Moving bodies block other stamps. Expedition also protects creatures and the miner. There is no undo in Expedition. Large scenes may only fit in open sky. You can try the built-in Mill wheel, Steam beam and Watermill without saving anything.
+**Placement replaces the entire rectangle**, including empty space. Moving bodies block other stamps. Expedition also protects creatures and the miner. There is no undo in Expedition. Large scenes may only fit in open sky. You can try the built-in Mill wheel, Steam beam, Watermill and Impact sluice without saving anything.
 
 | Control | Use |
 | --- | --- |
 | Material palette | Choose a brush and draw while paused. Roll the wheel to change size. Unsupported timber becomes a loose body when you release the mouse. |
 | Axle | Click a loose body to pin it to the background. Click a different cell on that body to move the bearing, or the same cell again to remove it. |
+| Link | Click a rigid part to use as a switch, then click a different part with an axle. Click the same switch twice to disconnect it. |
 | Move / Duplicate | Click the destination to commit. A move keeps the original until the destination is valid. Duplicates can be placed repeatedly. |
 | Rotate 90° | Rotate the selection or pending stamp clockwise, then click to place it. |
 | Delete / Undo | Delete the selected rectangle. Undo remembers up to 12 lab edits. Switching experiments or resetting clears history. |
 | Save part / Place | Save only the selection, then place it from the library. It carries material, velocity, body shape, spin and axles. |
 | Spawn | Click clear space to mark where the miner's feet should go when a full scene is placed in Expedition. Click the flag again to remove it. |
 | Save scene / Load scene | Save the full tank with its physics settings and optional spawn. Loading replaces the tank. Expedition uses its own physics settings. |
+
+A linked switch releases one target axle when a rigid collision closes at 24 pixels per second or faster. Water pressure alone cannot trip it. Moving a part preserves its links. Include both ends in a saved part or duplicate to carry the connection into each copy. Fracturing a linked part breaks the connection.
 
 The library reads versioned JSON files from `workshop/` in the launch directory. Each save creates a new numbered file. You can rename it with the app closed, keeping the `.json` extension. Reopening the editor or Prefabs refreshes the list. Save before using **Reset**, switching experiments or quitting. These files describe designs. They omit solver state, heat history and Expedition progress.
 
@@ -122,13 +132,36 @@ Wounded creatures bleed. On death they leave clumps of meat and pools of blood t
 
 The miner has 100 HP and gets a brief reprieve after each hit. Only creature attacks cost HP. Click **Home** to heal or **Return to landing** after defeat. Both preserve the mine and give you two seconds of protection.
 
+### Saving and resuming
+
+Expedition keeps one run per seed. Launch `expedition.bat` to continue the default seed (37) or `expedition.bat --seed 123` to play another. A restored run starts paused. Click **Play** to continue.
+
+- **Field kit → Save** writes a checkpoint immediately. Closing the window or exiting the game with Escape also saves. A forced termination loses changes since the last checkpoint.
+- **Field kit → New run** asks for confirmation and starts the same seed from scratch. The next save replaces the old checkpoint. **Home** only returns you to the landing.
+- Run `expedition.bat --no-save` for a fresh temporary world. Benchmarks, checks and captures also leave your saves alone.
+
+The save includes explored chunks, particles, active heat, creatures, projectiles, moving parts, damaged chains, links and the miner's state. Saving pauses play while the game writes and verifies the checkpoint. Large worlds can take longer.
+
+The files are `saves/37.strata` and, after a second save, `saves/37.bak` for the default seed. If the latest file is missing or damaged, Expedition tries the backup. If the format is newer, both files fail validation or the seed is open in another window, the game offers to quit or play without saving. Keep both files when moving a run to another computer. The empty `.lock` file can stay in place.
+
 ### Exploring
 
 Run `expedition.bat --seed 123` to explore a different mine. Try draining the reservoir on the right and cutting the bridge, or shoot down a suspended skip. The miner can stand on fallen pieces. Terrain generates in every direction from warped noise and scattered landmarks. Seeds are repeatable within Rust. The seed controls initial terrain. Motion and fracture can vary across runs.
 
 The simulation follows the camera with a 9 × 9 grid of 80 × 60 chunks. This keeps a border of active terrain around even the widest view, so particles can move between chunks before they come into sight. Zooming leaves the same 720 × 540 area active. Each chunk reuses its collision geometry until its terrain changes.
 
-Chunks leaving this window freeze. Terrain and particles go into compressed temporary files. The game spreads writes over subsequent ticks and finishes any pending writes before the next shift. Detached bodies freeze in memory by their center chunk and retain their shape, motion and orientation. Smoke vents at the far edge. Other matter can accumulate there. Local wood heat outside the window is discarded. The expedition lasts until you quit.
+Chunks leaving this window freeze. Terrain and particles go into compressed temporary files. The game spreads writes over subsequent ticks and finishes any pending writes before the next shift. Detached bodies freeze in memory by their center chunk and retain their shape, motion and orientation. Smoke vents at the far edge. Other matter can accumulate there. Local wood heat outside the window is discarded.
+
+## Performance monitor
+
+Click the **fps** button in either app to show or hide the monitor. Drag its title to move it out of the way. You can also launch with `--profile`. In Expedition, click **Play** if the saved run starts paused.
+
+The chart keeps up to 132 running frames. **Hold** freezes the measurements while the simulation keeps going. Hover over a bar to inspect that frame's costs, particle count and number of simulation ticks. Move off the chart to see averages again. **Live** resumes recording and **Reset** clears the measurements. Pausing the simulation suspends recording.
+
+- The white line marks 16.67 ms. Amber frames exceed that budget by more than half a millisecond. Red marks frames in which the clock discarded time. The chart clips bars above 100 ms. The reported p95, p99 and maximum include the full duration.
+- **1.00x sim** means one simulated second per real second. **Queued** shows whole ticks waiting to run. **Dropped** is time the simulation discarded at the 12-tick backlog limit. The speed always covers the recorded window.
+- Phase bars show milliseconds relative to the 16.67 ms budget. **Sim** includes every tick in the frame. **Streaming** includes chunk generation, cache access and terrain updates during travel. **Game & tools** includes player actions, creatures and simulation work outside the engine phases.
+- **Pixel render** measures CPU drawing. **Upload / submit** measures the CPU call to update and submit the canvas. **Other / wait** includes controls, the monitor itself and time until the next frame. These measurements cannot isolate GPU execution time.
 
 ## Physics and verification
 
@@ -142,10 +175,15 @@ cargo test --locked --release --lib soak -- --ignored --nocapture
 .\run.bat --check
 .\expedition.bat --check
 .\expedition.bat --bench
+.\expedition.bat --bench --paced
+.\expedition.bat --bench --unprofiled
+.\expedition.bat --bench --overhead
 .\run.bat --stress 20
 .\run.bat --stress 60
 ```
 
-The Expedition benchmark starts at X −344, Y −401 in Wide view. It measures hovering, repeated blasts, then diagonal flight while firing. It reports average simulation and CPU drawing times, frame time percentiles and the number of samples over 16.67 ms. Each sample includes one physics tick and one render into the pixel buffer. Window presentation, GPU uploads and catch-up ticks are excluded. The flight path can vary slightly with impacts.
+The Expedition benchmark starts at X −344, Y −401 in Wide view. It measures hovering, repeated blasts, then diagonal flight while firing. A separate dam break releases 21,700 water particles in open sky. Each scenario reports CPU phase averages, frame time percentiles, shifts and simulated seconds per wall second. The flight path can vary slightly with impacts.
+
+By default each sample includes one tick and one CPU render with no frame cap. The speed then measures throughput. Use `--paced` to target 60 Hz with the game's catch-up limit. Paced percentiles include sleep, while the over-budget count measures CPU work. Both modes exclude window presentation and GPU uploads. Use `--unprofiled` to skip detailed phase timers or `--overhead` for a paired timer cost estimate on two identical small tanks. The latter excludes drawing the monitor.
 
 The optional soak test simulates a delayed sand pour and 30 further minutes of settling. The stress runs trigger five blasts over six seconds and report simulation time, frame rate and frame latency. Use `--test` with either launcher to render headless PNGs into `target/previews/`. Use `--capture` to capture the desktop interface and exit.

@@ -771,10 +771,13 @@ dependencies = [
 name = "strata"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "fastrand",
  "lz4_flex",
  "macroquad",
  "rayon",
+ "serde",
+ "serde_json",
  "strata-engine",
  "tempfile",
 ]

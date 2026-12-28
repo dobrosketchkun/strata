@@ -7,6 +7,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const SAMPLES: [(&str, usize, Cell, Cell); 4] = [
+    ("Mill wheel", 17, (115, 61), (91, 91)),
+    ("Steam beam", 18, (36, 35), (249, 65)),
+    ("Watermill", 17, (0, 0), (320, 180)),
+    ("Impact sluice", 19, (0, 0), (320, 180)),
+];
 const FOLDER: &str = "workshop";
 
 fn save(dir: &Path, bp: &Blueprint) -> Result<PathBuf, String> {
@@ -61,25 +67,28 @@ impl Library {
         self.files
             .get(self.index)
             .and_then(|p| p.file_stem()?.to_str())
-            .unwrap_or_else(|| match self.index - self.files.len() {
-                0 => "Mill wheel",
-                1 => "Steam beam",
-                _ => "Watermill",
-            })
+            .unwrap_or_else(|| SAMPLES[self.index - self.files.len()].0)
     }
     fn read(&self) -> Result<Blueprint, String> {
         if let Some(path) = self.files.get(self.index) {
             return load(path);
         }
-        let (id, origin, size) = match self.index - self.files.len() {
-            0 => (17, (115, 61), (91, 91)),
-            1 => (18, (36, 35), (249, 65)),
-            _ => (17, (0, 0), (320, 180)),
-        };
-        Ok(Blueprint::capture(&scene(id), Area { origin, size })?)
+        let (_, id, origin, size) = SAMPLES[self.index - self.files.len()];
+        let w = scene(id);
+        if size == w.size {
+            // Full-width machines always overlap the miner in a centered view.
+            // Mark the dry platform in each design so the move is visible and safe.
+            let feet = match id {
+                17 => (259, 46),
+                19 => (238, 123),
+                _ => return Err("Missing landing marker".into()),
+            };
+            return Ok(Blueprint::scene(&w, Some(feet))?);
+        }
+        Ok(Blueprint::capture(&w, Area { origin, size })?)
     }
     fn choose(&mut self, x: f32, y: f32, width: f32, m: V) -> bool {
-        let count = self.files.len() + 3;
+        let count = self.files.len() + SAMPLES.len();
         let prev = button(Rect::new(x, y, 32., 32.), "<", false, m);
         let next = button(Rect::new(x + width - 32., y, 32., 32.), ">", false, m);
         if prev {
@@ -175,12 +184,12 @@ fn axle(w: &mut world::World, p: V) -> Result<&'static str, &'static str> {
         .ok_or("Click a loose timber or stone body. Cut its supports first.")?;
     let mut pose = w.rigid.pose(h);
     let c = cell(pose.local(p) + b.origin);
-    let mut part = w.rigid.remove(h);
+    let mut part = w.rigid.suspend(h);
     part.pivot = if part.pivot == Some(c) { None } else { Some(c) };
     let pinned = part.pivot.is_some();
     pose.vel = V::ZERO;
     pose.spin = 0.;
-    w.rigid.insert(part, pose);
+    w.rigid.resume(part, pose);
     Ok(if pinned {
         "Axle attached. Click its center to release."
     } else {
@@ -211,6 +220,7 @@ enum Mode {
     Select,
     Paint,
     Axle,
+    Link,
     Spawn,
     Stamp,
 }
@@ -221,6 +231,7 @@ pub(super) struct Editor {
     mode: Mode,
     selection: Option<Area>,
     start: Option<Cell>,
+    linking: Option<engine::ObjectId>,
     spawn: Option<Cell>,
     stamp: Option<Stamp>,
     history: VecDeque<Blueprint>,
@@ -261,6 +272,7 @@ impl Editor {
     }
     fn mode(&mut self, mode: Mode) {
         self.start = None;
+        self.linking = None;
         self.mode = mode;
         self.message.clear();
         if mode != Mode::Stamp {
@@ -305,6 +317,14 @@ impl Editor {
             }
             Mode::Paint => {
                 "Draw with the selected brush. Wheel changes size. Select to capture a part.".into()
+            }
+            Mode::Link => {
+                if self.linking.is_some() {
+                    "Click the pinned target. Click the switch again to disconnect.".into()
+                } else {
+                    "Click a moving part to use as a switch. A hard hit will release a linked axle."
+                        .into()
+                }
             }
             Mode::Axle => {
                 "Click loose timber or stone to pin it. Click the axle again to release.".into()
@@ -408,7 +428,7 @@ impl Editor {
         }
         panel(Rect::new(1009., 532., 223., 1.), LINE);
         text("Library", 1010., 543., 20, LIGHT);
-        let count = self.library.files.len() + 3;
+        let count = self.library.files.len() + SAMPLES.len();
         fit(
             &format!("{} / {count}", self.library.index + 1),
             Rect::new(1155., 543., 78., 20.),
@@ -435,11 +455,15 @@ impl Editor {
             self.message = format!("Loaded {}", self.library.name());
         }
         if button(
-            Rect::new(1008., 655., 225., 35.),
-            "New empty scene",
-            false,
+            Rect::new(1008., 655., 110., 35.),
+            "Link",
+            self.mode == Mode::Link,
             m,
         ) {
+            self.mode(Mode::Link);
+            self.selection = None;
+        }
+        if button(Rect::new(1123., 655., 110., 35.), "New scene", false, m) {
             self.remember(w);
             *w = scene(4);
             self.mode(Mode::Select);
@@ -447,6 +471,35 @@ impl Editor {
             self.selection = None;
         }
         Ok(())
+    }
+    fn link(&mut self, w: &mut world::World, p: V) -> Result<&'static str, &'static str> {
+        let hit = w
+            .rigid
+            .parts
+            .iter()
+            .find_map(|(&h, b)| w.rigid.contains(h, b, p).then_some(b.id()))
+            .ok_or("Click a rigid body. Loose timber works.")?;
+        let Some(source) = self.linking else {
+            self.linking = Some(hit);
+            return Ok("Click a pinned target. Click the switch again to disconnect.");
+        };
+        let h = w.rigid.handle(source).ok_or("Switch no longer exists")?;
+        let target = if source == hit {
+            None
+        } else {
+            if w.rigid.parts[&w.rigid.handle(hit).unwrap()].pivot.is_none() {
+                return Err("Pick a body with an axle.");
+            }
+            Some(hit)
+        };
+        self.remember(w);
+        w.rigid.parts.get_mut(&h).unwrap().target = target;
+        self.linking = None;
+        Ok(if target.is_some() {
+            "Linked. Hit the striped switch to release the target axle."
+        } else {
+            "Disconnected."
+        })
     }
     pub fn input(&mut self, w: &mut world::World, p: V) {
         if is_mouse_button_pressed(MouseButton::Right) && self.mode != Mode::Paint {
@@ -473,6 +526,7 @@ impl Editor {
                 self.selection = Some(Area::between(c, c))
             }
             Mode::Paint => {}
+            Mode::Link => self.message = self.link(w, center(c)).unwrap_or_else(|e| e).into(),
             Mode::Axle => {
                 if w.rigid.occupied(center(c)) {
                     self.remember(w);
@@ -514,6 +568,14 @@ impl Editor {
         }
     }
     pub fn draw(&self, w: &world::World, p: V, origin: V) {
+        if let Some(s) = self.linking.and_then(|id| w.pose(id)) {
+            let a = origin + s.pos * 3.;
+            draw_circle_lines(a.x, a.y, 15., 2., color(AMBER));
+            if point_in(p, xy(w.size)) {
+                let b = origin + p * 3.;
+                draw_line(a.x, a.y, b.x, b.y, 2., color(AMBER))
+            }
+        }
         if let Some(a) = self.selection {
             outline(origin + xy(a.origin) * 3., xy(a.size) * 3., AMBER);
         }
@@ -710,8 +772,76 @@ mod tests {
     }
 
     #[test]
+    fn full_samples_fit_around_a_centered_miner() {
+        for index in [2, 3] {
+            let mut g = Mine::new(37);
+            assert!(g.shift((HOME.0, -18)));
+            g.pos = g.origin + v(360., 270.);
+            g.camera = g.pos - v(0., 13.);
+            let bp = Library {
+                files: vec![],
+                index,
+            }
+            .read()
+            .unwrap();
+            let dst = Area {
+                origin: cell(g.viewport() - g.origin + v(32., 18.)),
+                size: bp.size(),
+            };
+            assert!(dst.contains(g.pos - g.origin));
+            place_field(&mut g, &bp, dst).unwrap();
+            let feet = cell(g.pos - g.origin);
+            assert!(spawn_clear(&g.world, feet));
+            assert_ne!(g.world.at(feet), AIR);
+        }
+    }
+
+    #[test]
+    fn link_tool_and_streaming_preserve_the_switch() {
+        let mut w = scene(19);
+        let mut editor = Editor::default();
+        let switch = v(253.5, 95.5);
+        let hatch = v(95.5, 83.5);
+        editor.link(&mut w, switch).unwrap();
+        editor.link(&mut w, switch).unwrap();
+        assert!(w.rigid.parts.values().all(|b| b.target.is_none()));
+        editor.link(&mut w, switch).unwrap();
+        assert!(editor.link(&mut w, v(253.5, 40.5)).is_err());
+        editor.link(&mut w, hatch).unwrap();
+
+        let bp = Blueprint::scene(&w, None).unwrap();
+        let mut game = Mine::new(37);
+        let home = (HOME.0, -18);
+        assert!(game.shift(home));
+        let a = Area {
+            origin: (160, 160),
+            size: w.size,
+        };
+        place_field(&mut game, &bp, a).unwrap();
+        let src = game
+            .world
+            .rigid
+            .parts
+            .values()
+            .find(|b| b.target.is_some())
+            .unwrap();
+        let source = src.id();
+        let gate = src.target.unwrap();
+        assert!(game.shift((90, -100)));
+        assert!(game.world.pose(source).is_none());
+        assert!(game.shift(home));
+        let h = game.world.rigid.handle(source).unwrap();
+        assert_eq!(game.world.rigid.parts[&h].target, Some(gate));
+        let pos = game.world.pose(gate).unwrap().pos;
+        for _ in 0..90 {
+            gameplay::advance(&mut game.world, None)
+        }
+        assert!(game.world.pose(gate).unwrap().pos.y > pos.y + 10.);
+    }
+
+    #[test]
     fn library_samples_include_their_axles() {
-        for index in 0..3 {
+        for index in 0..SAMPLES.len() {
             let bp = Library {
                 files: vec![],
                 index,
@@ -723,7 +853,7 @@ mod tests {
                 .instantiate();
             assert_eq!(
                 w.rigid.parts.values().filter(|p| p.pivot.is_some()).count(),
-                1
+                if index == 3 { 2 } else { 1 }
             );
         }
     }

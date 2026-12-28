@@ -1,0 +1,668 @@
+//! Expedition checkpoints. The live stream cache stays private to each Mine.
+//! An archive contains a manifest, the active window in solver order, then one
+//! compressed page per dormant chunk. No paths or process-local handles on disk.
+use super::*;
+use crate::props::Prop;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    io::{BufReader, BufWriter, ErrorKind, Read, Write},
+    path::Path,
+};
+use tempfile::NamedTempFile;
+
+const MAGIC: &[u8; 6] = b"STRATA";
+const VERSION: u16 = 1;
+const MAX_MANIFEST: usize = 64 * 1024 * 1024;
+
+pub(super) fn invalid(message: &str) -> io::Error {
+    io::Error::new(ErrorKind::InvalidData, message)
+}
+
+// JSON object keys can't be (x, y) pairs. Keep coordinates numeric and reject duplicates.
+pub(crate) mod cell_map {
+    use super::*;
+    pub fn serialize<S: serde::Serializer, T: Serialize>(
+        map: &HashMap<Cell, T>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.collect_seq(map.iter())
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> Result<HashMap<Cell, T>, D::Error> {
+        let mut map = HashMap::new();
+        for (k, value) in Vec::<(Cell, T)>::deserialize(d)? {
+            if map.insert(k, value).is_some() {
+                return Err(serde::de::Error::custom("duplicate cell"));
+            }
+        }
+        Ok(map)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Body {
+    // Active poses and chains are window-relative. Frozen ones are world-relative.
+    frozen: bool,
+    pose: Pose,
+    cells: Vec<Cell>,
+    stone: bool,
+    prop: Option<Prop>,
+    pivot: Option<Cell>,
+    target: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct State {
+    seed: u32,
+    anchor: Cell,
+    pages: Vec<Cell>,
+    tick: usize,
+    rng: u64,
+    params: [f32; 6],
+    #[serde(with = "cell_map")]
+    heat: HashMap<Cell, f32>,
+    blasts: Vec<(V, f32, usize)>,
+    shockwaves: Vec<(V, f32)>,
+    bodies: Vec<Body>,
+    wildlife: monsters::Wildlife,
+    health: i32,
+    grace: u16,
+    hurt_flash: u8,
+    pos: V,
+    vel: V,
+    camera: V,
+    zoom: Zoom,
+    grounded: bool,
+    hover: bool,
+    thrust: bool,
+    walk: f32,
+    cooldown: u32,
+    boot: Option<(V, usize, bool)>,
+}
+
+impl State {
+    fn capture(g: &Mine, pages: Vec<Cell>) -> Self {
+        let w = &g.world;
+        let parts: Vec<_> = w
+            .rigid
+            .parts
+            .iter()
+            .map(|(&h, b)| (b, w.rigid.pose(h), false))
+            .chain(g.frozen.values().flatten().map(|(b, s)| (b, *s, true)))
+            .collect();
+        let ids: HashMap<_, _> = parts
+            .iter()
+            .enumerate()
+            .map(|(i, (b, ..))| (b.id(), i))
+            .collect();
+        let bodies = parts
+            .into_iter()
+            .map(|(b, pose, frozen)| Body {
+                frozen,
+                pose,
+                cells: b.cells.iter().copied().collect(),
+                stone: b.stone,
+                prop: b.prop,
+                pivot: b.pivot,
+                target: b.target.and_then(|id| ids.get(&id).copied()),
+            })
+            .collect();
+        Self {
+            seed: g.seed,
+            anchor: key(g.origin),
+            pages,
+            tick: w.tick,
+            rng: w.rng.get_seed(),
+            params: w.params,
+            heat: w.heat.clone(),
+            blasts: w.blasts.clone(),
+            shockwaves: w.shockwaves.clone(),
+            bodies,
+            wildlife: g.wildlife.clone(),
+            health: g.health,
+            grace: g.grace,
+            hurt_flash: g.hurt_flash,
+            pos: g.pos,
+            vel: g.vel,
+            camera: g.camera,
+            zoom: g.zoom,
+            grounded: g.grounded,
+            hover: g.hover,
+            thrust: g.thrust,
+            walk: g.walk,
+            cooldown: g.cooldown,
+            boot: g.boot,
+        }
+    }
+
+    fn validate(&self, seed: u32) -> io::Result<()> {
+        let valid_key = |(x, y): Cell| x.unsigned_abs() < 200_000 && y.unsigned_abs() < 200_000;
+        if self.seed != seed || !valid_key(self.anchor) || self.pages.iter().any(|&k| !valid_key(k))
+        {
+            return Err(invalid("wrong seed or invalid chunk coordinates"));
+        }
+        let base = origin(self.anchor);
+        let near = |p: V| p.is_finite() && p.abs().max_element() < 20_000_000.;
+        let speed = |p: V| p.length() < 10000.;
+        let blast = |p: V, r: f32| near(p) && (0.0..=1000.).contains(&r);
+        if !(0..=100).contains(&self.health)
+            || !point_in(self.pos - base, xy(SIZE))
+            || !point_in(self.camera - base, xy(SIZE))
+            || !speed(self.vel)
+            || !self.walk.is_finite()
+            || self.tick > usize::MAX / 1024
+            || self
+                .boot
+                .is_some_and(|(d, t, _)| !speed(d) || t > self.tick)
+            || !self.wildlife.valid()
+            || self
+                .params
+                .iter()
+                .any(|p| !p.is_finite() || p.abs() > 10000.)
+            || self
+                .heat
+                .iter()
+                .any(|(&c, t)| !point_in(xy(c) * 4., xy(SIZE)) || !(0.0..=1.5).contains(t))
+            || self
+                .blasts
+                .iter()
+                .any(|&(p, r, t)| !blast(p, r) || t > self.tick)
+            || self.shockwaves.iter().any(|&(p, r)| !blast(p, r))
+        {
+            return Err(invalid("invalid expedition state"));
+        }
+        let mut budget = 16_000_000usize;
+        for (i, b) in self.bodies.iter().enumerate() {
+            let s = b.pose;
+            if !near(s.pos)
+                || !speed(s.vel)
+                || !s.angle.is_finite()
+                || s.spin.abs() > 10000.
+                || !s.spin.is_finite()
+                || b.cells.is_empty()
+                || b.pivot.is_some_and(|c| !b.cells.contains(&c))
+                || b.target.is_some_and(|j| j == i || j >= self.bodies.len())
+                || b.prop.and_then(Prop::chain).is_some_and(|c| {
+                    !near(c.anchor)
+                        || !(1..=3).contains(&c.links)
+                        || !(0.1..=2000.).contains(&c.length)
+                        || b.pivot.is_some()
+                })
+            {
+                return Err(invalid("invalid body or joint"));
+            }
+            let mut min = V::splat(f32::MAX);
+            let mut max = V::splat(f32::MIN);
+            for &c in &b.cells {
+                let p = xy(c);
+                if p.abs().max_element() > 2048. {
+                    return Err(invalid("invalid body cell"));
+                }
+                min = min.min(p);
+                max = max.max(p);
+            }
+            let size = max - min + V::ONE;
+            budget = budget
+                .checked_sub((size.x * size.y) as usize)
+                .ok_or_else(|| invalid("body geometry too large"))?;
+        }
+        Ok(())
+    }
+
+    fn restore(self, active: Page) -> io::Result<Mine> {
+        let mut g = Mine::empty(self.seed)?;
+        g.origin = origin(self.anchor);
+        g.active = keys(self.anchor).collect();
+        g.health = self.health;
+        g.grace = self.grace;
+        g.hurt_flash = self.hurt_flash;
+        g.pos = self.pos;
+        g.vel = self.vel;
+        g.camera = self.camera;
+        g.zoom = self.zoom;
+        g.grounded = self.grounded;
+        g.hover = self.hover;
+        g.thrust = self.thrust;
+        g.walk = self.walk;
+        g.cooldown = self.cooldown;
+        g.boot = self.boot;
+        g.wildlife = self.wildlife;
+        let w = &mut g.world;
+        w.cells = active.cells;
+        w.p = active.p;
+        w.tick = self.tick;
+        w.params = self.params;
+        w.rng = fastrand::Rng::with_seed(self.rng);
+        w.heat = self.heat;
+        w.blasts = self.blasts;
+        w.shockwaves = self.shockwaves;
+        w.rebuild();
+        let mut parts = Vec::new();
+        for b in self.bodies {
+            let n = b.cells.len();
+            let cells: solids::Cells = b.cells.into_iter().collect();
+            if cells.len() != n {
+                return Err(invalid("duplicate body cell"));
+            }
+            let mut piece = Piece::new(cells, b.stone);
+            piece.prop = b.prop;
+            piece.pivot = b.pivot;
+            parts.push((piece, b.pose, b.frozen, b.target));
+        }
+        // Allocate all identities before reconnecting, including links across the active boundary.
+        let ids: Vec<_> = parts.iter().map(|(p, ..)| p.id()).collect();
+        for (mut piece, pose, frozen, target) in parts {
+            piece.target = target.map(|i| ids[i]);
+            if frozen {
+                g.frozen
+                    .entry(key(pose.pos))
+                    .or_default()
+                    .push((piece, pose));
+            } else {
+                w.rigid.resume(piece, pose);
+            }
+        }
+        Ok(g)
+    }
+}
+
+pub(super) fn unpack(bytes: &[u8], limit: usize) -> io::Result<Vec<u8>> {
+    let (n, data) =
+        lz4_flex::block::uncompressed_size(bytes).map_err(|_| invalid("missing block size"))?;
+    if n > limit {
+        return Err(invalid("oversized compressed block"));
+    }
+    let decoded = lz4_flex::decompress(data, n).map_err(|_| invalid("damaged block"))?;
+    if decoded.len() != n {
+        return Err(invalid("wrong block size"));
+    }
+    Ok(decoded)
+}
+
+fn write_block(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    out.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    out.write_all(&crc32fast::hash(bytes).to_le_bytes())?;
+    out.write_all(bytes)
+}
+fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
+    let mut word = [0; 4];
+    input.read_exact(&mut word)?;
+    let n = u32::from_le_bytes(word) as usize;
+    if n > lz4_flex::block::get_maximum_output_size(limit) + 4 {
+        return Err(invalid("oversized archive block"));
+    }
+    input.read_exact(&mut word)?;
+    let mut bytes = vec![0; n];
+    input.read_exact(&mut bytes)?;
+    if crc32fast::hash(&bytes) != u32::from_le_bytes(word) {
+        return Err(invalid("checkpoint checksum mismatch"));
+    }
+    Ok(bytes)
+}
+
+fn write_archive(g: &Mine, mut out: impl Write) -> io::Result<()> {
+    // Disk entries can be stale while a page is active or queued for eviction.
+    let pending: HashMap<_, _> = g.pending.iter().map(|(k, p)| (*k, p)).collect();
+    let mut pages: Vec<_> = pending.keys().copied().collect();
+    for entry in fs::read_dir(g.saved.path())? {
+        let path = entry?.path();
+        let k = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.split_once('_'))
+            .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+            .ok_or_else(|| invalid("invalid cache name"))?;
+        if !g.active.contains(&k) && !pending.contains_key(&k) {
+            pages.push(k);
+        }
+    }
+    pages.sort_unstable();
+    let state = State::capture(g, pages);
+    state.validate(g.seed)?;
+    let json = serde_json::to_vec(&state)?;
+    if json.len() > MAX_MANIFEST {
+        return Err(invalid("expedition manifest too large"));
+    }
+    out.write_all(MAGIC)?;
+    out.write_all(&VERSION.to_le_bytes())?;
+    write_block(&mut out, &lz4_flex::compress_prepend_size(&json))?;
+    write_block(&mut out, &Page::encode(&g.world.cells, &g.world.p))?;
+    for k in state.pages {
+        let bytes = match pending.get(&k) {
+            Some(page) => Page::encode(&page.cells, &page.p),
+            None => fs::read(file(&g.saved, k))?,
+        };
+        write_block(&mut out, &bytes)?;
+    }
+    out.flush()
+}
+
+fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
+    let mut header = [0; 8];
+    input.read_exact(&mut header)?;
+    if &header[..6] != MAGIC {
+        return Err(invalid("unknown file type"));
+    }
+    if header[6..] != VERSION.to_le_bytes() {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "unsupported save version",
+        ));
+    }
+    let bytes = read_block(&mut input, MAX_MANIFEST)?;
+    let mut state: State = serde_json::from_slice(&unpack(&bytes, MAX_MANIFEST)?)
+        .map_err(|e| invalid(&e.to_string()))?;
+    state.validate(seed)?;
+    let pages = std::mem::take(&mut state.pages);
+    let window = read_block(&mut input, (SIZE.0 * SIZE.1) as usize + LIMIT * 26)?;
+    let g = state.restore(Page::decode(&window, SIZE)?)?;
+    let mut seen = g.active.clone();
+    for k in pages {
+        if !seen.insert(k) {
+            return Err(invalid("duplicate chunk"));
+        }
+        let bytes = read_block(&mut input, AREA + LIMIT * 26)?;
+        Page::decode(&bytes, (CW, CH))?;
+        fs::write(file(&g.saved, k), bytes)?;
+    }
+    if input.read(&mut [0])? != 0 {
+        return Err(invalid("unexpected data after last chunk"));
+    }
+    Ok(g)
+}
+
+/// One writer per seed. The backup is replaced only when the primary has loaded successfully.
+pub(crate) struct Slot {
+    _lock: File,
+    main: PathBuf,
+    backup: PathBuf,
+    seed: u32,
+    keep_main: bool,
+}
+
+impl Slot {
+    pub fn open(root: &Path, seed: u32) -> io::Result<(Self, Option<Mine>)> {
+        fs::create_dir_all(root)?;
+        let path = |ext: &str| root.join(format!("{seed}.{ext}"));
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path("lock"))?;
+        lock.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => {
+                io::Error::other("Another window is already using this seed.")
+            }
+            fs::TryLockError::Error(e) => e,
+        })?;
+        let mut slot = Self {
+            _lock: lock,
+            main: path("strata"),
+            backup: path("bak"),
+            seed,
+            keep_main: false,
+        };
+        let load = |p: &Path| read_archive(BufReader::new(File::open(p)?), seed);
+        match load(&slot.main) {
+            Ok(g) => {
+                slot.keep_main = true;
+                Ok((slot, Some(g)))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound && !slot.backup.try_exists()? => {
+                Ok((slot, None))
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::InvalidData | ErrorKind::UnexpectedEof | ErrorKind::NotFound
+                ) =>
+            {
+                let g = load(&slot.backup)
+                    .map_err(|b| io::Error::other(format!("{e}, backup unavailable ({b})")))?;
+                eprintln!("Recovered seed {seed} from backup after {e}");
+                Ok((slot, Some(g)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn recovered(&self) -> bool {
+        !self.keep_main
+    }
+
+    pub fn save(&mut self, g: &Mine) -> io::Result<()> {
+        if g.seed != self.seed {
+            return Err(invalid("wrong save slot"));
+        }
+        let dir = self.main.parent().unwrap();
+        let mut next = NamedTempFile::new_in(dir)?;
+        write_archive(g, BufWriter::new(&mut next))?;
+        next.as_file().sync_all()?;
+        // Prove the entire candidate can be restored before rotating either file.
+        drop(read_archive(BufReader::new(next.reopen()?), self.seed)?);
+        if self.keep_main {
+            let mut prior = NamedTempFile::new_in(dir)?;
+            io::copy(&mut File::open(&self.main)?, &mut prior)?;
+            prior.as_file().sync_all()?;
+            prior.persist(&self.backup)?;
+        }
+        next.persist(&self.main)?;
+        self.keep_main = true;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        fluid::Kind,
+        monsters::{Monster, Species},
+        regions::Region,
+    };
+
+    #[test]
+    fn running_world_survives_close_and_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut slot, empty) = Slot::open(root.path(), 37).unwrap();
+        assert!(empty.is_none());
+        assert!(Slot::open(root.path(), 37).is_err());
+        let mut g = Mine::new(37);
+        g.hover = true;
+        g.zoom = Zoom::Close;
+        for _ in 0..20 {
+            g.advance(Input {
+                axis: 1.,
+                ..Default::default()
+            });
+        }
+        g.health = 47;
+        g.grace = 19;
+        g.hurt_flash = 7;
+        g.cooldown = 8;
+        g.boot = Some((V::X, g.world.tick - 2, true));
+        g.wildlife.kills = 5;
+        g.world.heat.insert((8, 4), 1.1);
+        g.world.blasts.push((v(20., 30.), 3., g.world.tick));
+        let mut mob = Monster::new(Species::Eye, v(142., 131.));
+        mob.hp = 6;
+        mob.windup = 8;
+        g.wildlife.mobs.push(mob);
+        let mobs = serde_json::to_value(&g.wildlife).unwrap();
+        let particles = Page::encode(&g.world.cells, &g.world.p);
+        let (pos, vel, camera, rng) = (g.pos, g.vel, g.camera, g.world.rng.get_seed());
+        slot.save(&g).unwrap();
+        drop((slot, g));
+        let (slot, loaded) = Slot::open(root.path(), 37).unwrap();
+        assert!(!slot.recovered());
+        let mut g = loaded.unwrap();
+        assert_eq!(
+            (g.health, g.grace, g.hurt_flash, g.cooldown),
+            (47, 19, 7, 8)
+        );
+        assert_eq!(g.boot, Some((V::X, 18, true)));
+        assert_eq!(
+            (g.pos, g.vel, g.camera, g.hover, g.zoom),
+            (pos, vel, camera, true, Zoom::Close)
+        );
+        assert_eq!(g.world.rng.get_seed(), rng);
+        assert_eq!(g.world.heat[&(8, 4)], 1.1);
+        assert_eq!(g.world.blasts.last().unwrap().2, 20);
+        assert_eq!(serde_json::to_value(&g.wildlife).unwrap(), mobs);
+        assert_eq!(Page::encode(&g.world.cells, &g.world.p), particles);
+        g.advance(Input::default());
+        assert_eq!((g.world.tick, g.cooldown, g.grace), (21, 7, 18));
+    }
+
+    #[test]
+    fn a_falling_stone_still_triggers_the_gate_after_a_restart() {
+        let mut g = Mine::new(37);
+        assert!(g.shift((HOME.0, -18)));
+        g.pos = g.origin + v(360., 140.);
+        g.camera = g.pos;
+        g.hover = true;
+        let design = engine::blueprint::Blueprint::scene(&scenes::scene(19), None).unwrap();
+        design.place(&mut g.world, (160, 160), None).unwrap();
+        for _ in 0..30 {
+            g.advance(Input::default());
+        }
+        let mut bytes = Vec::new();
+        write_archive(&g, &mut bytes).unwrap();
+        drop(g);
+        let mut g = read_archive(bytes.as_slice(), 37).unwrap();
+        let gate = g.world.rigid.parts.values().find_map(|b| b.target).unwrap();
+        let y = g.world.pose(gate).unwrap().pos.y;
+        assert!(g.world.rigid.parts[&g.world.rigid.handle(gate).unwrap()]
+            .pivot
+            .is_some());
+        for _ in 0..60 {
+            g.advance(Input::default());
+        }
+        assert!(g.world.pose(gate).unwrap().pos.y > y + 10.);
+    }
+
+    #[test]
+    fn remote_machines_links_and_latest_pages_survive_travel() {
+        let mut g = Mine::new(37);
+        let local = v(341., 186.);
+        let weight = Prop::weight(local - V::Y * 30., 26.).spawn(&mut g.world, local);
+        g.world.rigid.sever(weight);
+        let anchor = v(443., 100.);
+        let hanging = Prop::weight(anchor, 23.).spawn(&mut g.world, anchor + V::Y * 27.);
+        g.world.rigid.kick(hanging, V::X, anchor + V::Y * 27.);
+        let mut wheel = Piece::new([(-1, 0), (0, 0), (1, 0)].into_iter().collect(), false);
+        wheel.pivot = Some((0, 0));
+        let id = wheel.id();
+        let pose = Pose {
+            pos: v(220., 170.),
+            angle: 0.75,
+            spin: 3.5,
+            ..Default::default()
+        };
+        g.world.rigid.insert(wheel, pose);
+        let mut mob = Monster::new(Species::Ox, v(398., 203.));
+        mob.hp = 2;
+        g.wildlife.mobs.push(mob);
+        g.world.set((311, 183), WALL);
+        g.world.add(v(315., 185.), Kind::Gold);
+        g.travel(Region::Caldera);
+        assert!(!g.blocked);
+        let keg = Prop::Keg { armed: true }.spawn(&mut g.world, local);
+        g.world.rigid.parts.get_mut(&keg).unwrap().target = Some(id);
+        g.world.set((300, 200), WALL);
+        g.home();
+        assert!(!g.blocked);
+        // The cache now has an older copy. Save while the new page is still pending.
+        g.world.set((311, 183), LAMP);
+        g.travel(Region::Pines);
+        assert!(!g.blocked && !g.pending.is_empty());
+        let mut bytes = Vec::new();
+        write_archive(&g, &mut bytes).unwrap();
+        drop(g);
+        let mut g = read_archive(bytes.as_slice(), 37).unwrap();
+        g.travel(Region::Caldera);
+        assert_eq!(g.world.at((300, 200)), WALL);
+        let target = g.world.rigid.parts.values().find_map(|b| b.target).unwrap();
+        assert_ne!(target, id);
+        assert!(g.world.pose(target).is_none());
+        g.home();
+        assert_eq!(g.world.at((311, 183)), LAMP);
+        assert!(g
+            .world
+            .p
+            .iter()
+            .any(|q| q.kind == Kind::Gold && q.p.distance(v(315., 185.)) < 0.1));
+        assert!(g
+            .wildlife
+            .mobs
+            .iter()
+            .any(|m| m.hp == 2 && m.pos == v(398., 203.)));
+        let r = &g.world.rigid;
+        let h = r.handle(target).unwrap();
+        let restored = r.pose(h);
+        assert_eq!(r.parts[&h].pivot, Some((0, 0)));
+        assert_eq!(restored.pos, pose.pos);
+        assert_eq!(restored.spin, pose.spin);
+        assert!((restored.angle - pose.angle).abs() < 1e-5);
+        assert!(r
+            .parts
+            .iter()
+            .any(|(&h, b)| matches!(b.prop, Some(Prop::Weight(None))) && r.pose(h).pos == local));
+        assert!(r.parts.values().any(|b| b
+            .prop
+            .and_then(Prop::chain)
+            .is_some_and(|c| c.anchor == anchor && c.links == 2)));
+        assert!(g.world.apply(engine::Command::ReleaseAxle(target)));
+    }
+
+    #[test]
+    fn recovers_truncation_and_never_rotates_a_bad_save() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut slot, _) = Slot::open(root.path(), 37).unwrap();
+        let mut g = Mine::new(37);
+        g.health = 65;
+        slot.save(&g).unwrap();
+        let original = fs::read(&slot.main).unwrap();
+        g.health = 19;
+        slot.save(&g).unwrap();
+        assert_eq!(fs::read(&slot.backup).unwrap(), original);
+        fs::write(&slot.main, &original[..original.len() - 6]).unwrap();
+        drop(slot);
+        let (mut slot, loaded) = Slot::open(root.path(), 37).unwrap();
+        assert!(slot.recovered());
+        assert_eq!(loaded.unwrap().health, 65);
+        slot.save(&g).unwrap();
+        assert_eq!(fs::read(&slot.backup).unwrap(), original);
+        let good = fs::read(&slot.main).unwrap();
+        g.world.p[0].vel.x = f32::NAN;
+        assert!(slot.save(&g).is_err());
+        assert_eq!(fs::read(&slot.main).unwrap(), good);
+        assert_eq!(fs::read(&slot.backup).unwrap(), original);
+        let mut newer = good;
+        newer[6] += 1;
+        fs::write(&slot.main, &newer).unwrap();
+        drop(slot);
+        assert!(Slot::open(root.path(), 37).is_err());
+        assert_eq!(fs::read(root.path().join("37.strata")).unwrap(), newer);
+    }
+
+    #[test]
+    fn rejects_corrupt_data_before_play() {
+        let g = Mine::new(37);
+        let mut bytes = Vec::new();
+        write_archive(&g, &mut bytes).unwrap();
+        assert!(read_archive(bytes.as_slice(), 45).is_err());
+        *bytes.last_mut().unwrap() ^= 1;
+        assert!(read_archive(bytes.as_slice(), 37).is_err());
+        assert!(Page::decode(&u32::MAX.to_le_bytes(), (CW, CH)).is_err());
+        let mut raw = vec![AIR; AREA + 26];
+        raw[AREA] = 255;
+        assert!(Page::decode(&lz4_flex::compress_prepend_size(&raw), (CW, CH)).is_err());
+        let mut state = State::capture(&g, vec![]);
+        state.bodies[0].target = Some(usize::MAX);
+        assert!(state.validate(37).is_err());
+    }
+}

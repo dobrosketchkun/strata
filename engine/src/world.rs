@@ -27,6 +27,10 @@ pub struct WorldOptions {
     pub incendiary_blasts: bool,
 }
 pub struct World {
+    /// Set to Some(Timings::default()) to accumulate phase times across advances.
+    pub timings: Option<profile::Timings>,
+    pub(crate) completed: Vec<Event>,
+    before_thermal: Vec<Kind>,
     pub size: Cell,
     pub cells: Vec<u8>,
     pub p: Vec<Particle>,
@@ -61,7 +65,10 @@ impl World {
             );
         }
         Self {
+            timings: None,
             size,
+            completed: vec![],
+            before_thermal: vec![],
             cells: vec![0; (size.0 * size.1) as usize],
             p: vec![],
             rigid: Rigid::new(size, options.player_half),
@@ -309,12 +316,13 @@ impl World {
             s.vel += impulse;
             s.spin += (-d).perp_dot(impulse) / d.length_squared().max(1.)
         }
-        let piece = self.rigid.remove(h);
+        let piece = self.rigid.suspend(h);
+        let first_child = self.rigid.pending.len();
         let stone = piece.stone;
         let parent = Some((s, piece.origin));
         let hit = self.fracture(&piece.cells, stone, parent, point, r, e);
         if hit.is_empty() {
-            self.rigid.insert(piece, s);
+            self.rigid.resume(piece, s);
             return;
         }
         for g in groups(&piece.cells - &hit) {
@@ -325,6 +333,20 @@ impl World {
                 self.spawn(g, stone, parent, point, 0., pivot)
             }
         }
+        let fragments = self.rigid.pending[first_child..]
+            .iter()
+            .filter_map(|e| match e {
+                Event::Created { id } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let id = piece.id();
+        self.rigid.pending.push(Event::Fractured {
+            id,
+            point,
+            fragments,
+        });
+        self.rigid.pending.push(Event::Removed { id });
     }
     pub fn cut(&mut self, p: V, r: f32, tool: Tool) {
         let energy = match tool {
@@ -504,6 +526,15 @@ impl World {
         }
         if let Some(&p) = self.rng.choice(&points) {
             self.heat.retain(|&c, _| center(c).distance(p / 4.) > 2.);
+            let object =
+                self.rigid.parts.iter().find_map(|(&h, b)| {
+                    (!b.stone && self.rigid.contains(h, b, p)).then_some(b.id())
+                });
+            self.rigid.pending.push(Event::Ignited {
+                object,
+                fuel: Fuel::Timber,
+                point: p,
+            });
             self.cut(p, 2.2, Burn);
             for a in -1..=1 {
                 for b in -1..=1 {
@@ -528,6 +559,11 @@ impl World {
                     q.exposure = 1.
                 }
                 if d < 12. {
+                    self.rigid.pending.push(Event::Ignited {
+                        object: None,
+                        fuel: Fuel::Particle(Spark),
+                        point: q.p,
+                    });
                     q.kind = Fire;
                     q.life = 0.6 + self.rng.f32() * 0.9;
                     q.exposure = 0.;
@@ -578,6 +614,8 @@ impl World {
     }
     /// Step one 60 Hz tick. Pass the configured player's center and velocity if present.
     pub fn advance(&mut self, player: Option<(V, V)>) {
+        let mut timings = self.timings.take();
+        let mut timer = profile::Timer::new(timings.as_mut());
         self.tick += 1;
         self.blasts.retain(|b| self.tick - b.2 < 19);
         self.boxes.truncate(self.fixed);
@@ -608,7 +646,25 @@ impl World {
         }
         self.boxes.extend_from_slice(&self.actors);
         self.rigid.boxes(&mut self.boxes);
-        let impulses = self.solver.advance(&mut self.p, &self.boxes, self.params);
+        // The solver updates in place without reordering particles. Compare across
+        // the three substeps before reactions or impacts change the particle list.
+        self.before_thermal.clear();
+        self.before_thermal.extend(self.p.iter().map(|q| q.kind));
+        timer.split(|t| &mut t.setup);
+        let impulses = self
+            .solver
+            .advance_timed(&mut self.p, &self.boxes, self.params, &mut timer);
+        timer.split(|t| &mut t.integrate);
+        for (&previous, q) in self.before_thermal.iter().zip(&self.p) {
+            if previous != q.kind && matches!(q.kind, Kind::Fire | Kind::Burning) {
+                self.rigid.pending.push(Event::Ignited {
+                    object: None,
+                    fuel: Fuel::Particle(previous),
+                    point: q.p,
+                });
+            }
+        }
+        timer.split(|t| &mut t.reactions);
         let mut detonations = vec![];
         for (h, p, speed) in self.rigid.step(self.params[0], impulses) {
             if self.rigid.parts[&h].prop.is_some_and(props::Prop::armed) {
@@ -622,6 +678,7 @@ impl World {
         for p in detonations {
             self.cut(p, 16., Blast)
         }
+        timer.split(|t| &mut t.rigid);
         if self.tick.is_multiple_of(4)
             && self.p.iter().any(|q| {
                 (Kind::Ore as u8..=Kind::Etch as u8).contains(&(q.kind as u8))
@@ -634,5 +691,9 @@ impl World {
         if self.tick.is_multiple_of(12) {
             self.combustion()
         }
+        self.completed.clear();
+        std::mem::swap(&mut self.completed, &mut self.rigid.pending);
+        timer.split(|t| &mut t.reactions);
+        self.timings = timings;
     }
 }

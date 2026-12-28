@@ -188,6 +188,25 @@ impl Box2 {
     }
 }
 pub type Impulses = Vec<(RigidBodyHandle, V, V)>;
+
+// Positions stay fixed between the density and force passes. Cache contacts in
+// grid traversal order so the second pass can skip out-of-range candidates.
+// 29 16-bit indices keep each record at 64 bytes. An invalid count
+// selects the complete grid search, so this capacity never limits contacts.
+#[derive(Clone, Copy, Default)]
+struct Neighborhood {
+    density: f32,
+    count: u8,
+    water_only: bool,
+    ids: [u16; 29],
+}
+
+impl Neighborhood {
+    fn contacts(&self) -> Option<&[u16]> {
+        self.ids.get(..self.count as usize)
+    }
+}
+
 pub struct Solver {
     size: V,
     vent: bool,
@@ -195,7 +214,7 @@ pub struct Solver {
     head: Vec<usize>,
     next: Vec<usize>,
     liquid: Vec<u8>,
-    density: Vec<f32>,
+    neighborhoods: Vec<Neighborhood>,
     delta: Vec<(V, f32)>,
     tiles: Vec<Vec<usize>>,
     tw: usize,
@@ -214,12 +233,13 @@ impl Solver {
             head: vec![0; stride * (h.div_ceil(2) + 2)],
             next: vec![],
             liquid: vec![0; stride * (h.div_ceil(2) + 2)],
-            density: vec![],
+            neighborhoods: vec![],
             delta: vec![],
             tiles: vec![vec![]; tw * (h.div_ceil(5) + 2)],
         }
     }
-    fn index(&mut self, p: &[Particle]) {
+    fn index(&mut self, p: &[Particle]) -> bool {
+        let mut has_liquid = false;
         self.head.fill(usize::MAX);
         self.liquid.fill(0);
         self.next.resize(p.len(), 0);
@@ -231,6 +251,7 @@ impl Solver {
             // in which a grain could interact with this liquid before skipping
             // its density pass. Recompute for every substep, including splashes.
             if !q.kind.grain() && !q.kind.air() && self.liquid[k] & 2 == 0 {
+                has_liquid = true;
                 for row in [k - self.stride, k, k + self.stride] {
                     self.liquid[row - 1] |= 1;
                     self.liquid[row] |= 1;
@@ -239,6 +260,7 @@ impl Solver {
                 self.liquid[k] = 2;
             }
         }
+        has_liquid
     }
     pub fn react(&mut self, p: &mut [Particle], cycle: usize) {
         // Only these combinations have a reaction. A lone pocket of sparkpowder
@@ -314,6 +336,27 @@ impl Solver {
         }
     }
     pub fn advance(&mut self, p: &mut [Particle], boxes: &[Box2], params: [f32; 6]) -> Impulses {
+        self.advance_timed(p, boxes, params, &mut crate::profile::Timer::new(None))
+    }
+    pub(crate) fn advance_timed(
+        &mut self,
+        p: &mut [Particle],
+        boxes: &[Box2],
+        params: [f32; 6],
+        timer: &mut crate::profile::Timer<'_>,
+    ) -> Impulses {
+        // Public solver callers can provide slices larger than the desktop budget.
+        let cache_ids = p.len() <= u16::MAX as usize;
+        self.step(p, boxes, params, timer, cache_ids)
+    }
+    fn step(
+        &mut self,
+        p: &mut [Particle],
+        boxes: &[Box2],
+        params: [f32; 6],
+        timer: &mut crate::profile::Timer<'_>,
+        cache_ids: bool,
+    ) -> Impulses {
         let mut impulses = vec![];
         if p.is_empty() {
             return impulses;
@@ -332,32 +375,59 @@ impl Solver {
                 self.tiles[(x + 1) as usize + (y + 1) as usize * self.tw].push(i)
             }
         }
-        self.density.resize(p.len(), 0.);
         self.delta.resize(p.len(), (V::ZERO, 0.));
         for _ in 0..3 {
-            self.index(p);
+            // Without liquid or wind, no force depends on pressure. Always
+            // rebuild the grid because heat can change the materials mid-tick.
+            let needs_density = self.index(p) || wind != 0.;
+            timer.split(|t| &mut t.grid);
             let (head, next, stride) = (&self.head, &self.next, self.stride);
-            let density = |i: usize, r: &mut f32| {
+            let density = |i: usize, near: &mut Neighborhood| {
                 let q = p[i];
-                *r = 0.;
+                near.density = 0.;
+                near.count = u8::MAX;
                 let k = q.p.x as usize / 2 + 1 + (q.p.y as usize / 2 + 1) * stride;
                 if q.kind.air() || (wind == 0. && self.liquid[k] == 0) {
                     return;
                 }
+                let mut count = 0;
+                let mut rho = 0.;
+                let mut water_only = q.kind == Water;
                 neighbors(q.p, stride, head, next, |j| {
                     let d = q.p.distance_squared(p[j].p);
-                    if d < 4. && !p[j].kind.air() {
+                    if d >= 4. {
+                        return;
+                    }
+                    if i != j {
+                        water_only &= p[j].kind == Water;
+                        if let Some(id) = near.ids.get_mut(count) {
+                            *id = j as u16;
+                        }
+                        count += 1;
+                    }
+                    if !p[j].kind.air() {
                         let volume = if q.kind == Water && p[j].kind == Sand {
                             1.45
                         } else {
                             1.
                         };
-                        *r += volume * (1. - d.sqrt() * 0.5).powi(2)
+                        rho += volume * (1. - d.sqrt() * 0.5).powi(2)
                     }
-                })
+                });
+                near.density = rho;
+                if cache_ids && count <= near.ids.len() {
+                    near.count = count as u8;
+                    near.water_only = water_only;
+                }
             };
-            parallel(&mut self.density, density);
-            let rho = &self.density;
+            let near = if needs_density {
+                self.neighborhoods.resize(p.len(), Neighborhood::default());
+                parallel(&mut self.neighborhoods, density);
+                self.neighborhoods.as_slice()
+            } else {
+                &[]
+            };
+            timer.split(|t| &mut t.density);
             let forces = |i: usize, res: &mut (V, f32)| {
                 let q = p[i];
                 let (m, vel) = (q.kind, q.vel);
@@ -390,13 +460,13 @@ impl Solver {
                             }
                 };
                 let (mut wet, mut fuel, mut heat) = (false, false, 0f32);
-                neighbors(q.p, stride, head, next, |j| {
+                let liquid_force = |j: usize, n: V, r: f32, rel: V, mu: f32| {
+                    let w = 1. - r * 0.5;
+                    let f = pressure * (near[i].density + near[j].density - 4.85).max(0.);
+                    n * (f * w + 5000. * (0.87 - r).max(0.)) + mu * w * rel
+                };
+                let mut interact = |j: usize, d: V, d2: f32| {
                     let other = p[j];
-                    let d = q.p - other.p;
-                    let d2 = d.length_squared();
-                    if i == j || d2 >= 4. {
-                        return;
-                    }
                     if m == Sand && other.kind == Sand && cohesion == 0. && d2 >= 1.08 * 1.08 {
                         return;
                     }
@@ -426,7 +496,8 @@ impl Solver {
                     let rel = other.vel - vel;
                     let w = 1. - r * 0.5;
                     if matches!((m, o), (Water, Sand) | (Sand, Water)) {
-                        let f = pressure * (rho[if m == Water { i } else { j }] - 2.425).max(0.);
+                        let f = pressure
+                            * (near[if m == Water { i } else { j }].density - 2.425).max(0.);
                         acc += (n * (0.72 * f * w + 1800. * (0.58 - r).max(0.))
                             + visc.min(14.) * w * rel)
                             / m.mass()
@@ -446,7 +517,6 @@ impl Solver {
                             acc -= n * (cohesion + attraction)
                         }
                     } else {
-                        let f = pressure * (rho[i] + rho[j] - 4.85).max(0.);
                         let mu = visc
                             + if matches!(m, Mud | Resin) || matches!(o, Mud | Resin) {
                                 28.
@@ -457,11 +527,38 @@ impl Solver {
                             } else {
                                 0.
                             };
-                        acc += (n * (f * w + 5000. * (0.87 - r).max(0.)) + mu * w * rel) / m.mass()
+                        acc += liquid_force(j, n, r, rel, mu) / m.mass()
                     }
-                });
-                if !m.air() {
-                    acc.x += wind * (2.2 - rho[i]).max(0.)
+                };
+                if let Some(ids) = near.get(i).and_then(Neighborhood::contacts) {
+                    if near[i].water_only {
+                        // Same pressure and viscosity without the material dispatch.
+                        for &j in ids {
+                            let j = j as usize;
+                            let d = q.p - p[j].p;
+                            let r = (d.length_squared() + 1e-8).sqrt();
+                            acc += liquid_force(j, d / r, r, p[j].vel - vel, visc) / Water.mass();
+                        }
+                    } else {
+                        for &j in ids {
+                            let j = j as usize;
+                            let d = q.p - p[j].p;
+                            interact(j, d, d.length_squared());
+                        }
+                    }
+                } else {
+                    // Air, dry grains, large input slices and crowded contacts
+                    // all use the original, unbounded grid walk.
+                    neighbors(q.p, stride, head, next, |j| {
+                        let d = q.p - p[j].p;
+                        let d2 = d.length_squared();
+                        if i != j && d2 < 4. {
+                            interact(j, d, d2);
+                        }
+                    });
+                }
+                if wind != 0. && !m.air() {
+                    acc.x += wind * (2.2 - near[i].density).max(0.)
                 }
                 if m == Fire && fuel {
                     acc += v(0., 44.) - vel * 12.
@@ -488,6 +585,7 @@ impl Solver {
                 *res = (acc * DT, (q.exposure + DT * rate).max(0.))
             };
             parallel(&mut self.delta, forces);
+            timer.split(|t| &mut t.forces);
             // Collision queries only read the boxes. Accumulate impulses per
             // batch, then apply them in particle order on the physics thread.
             let integrate = |offset: usize, batch: &mut [Particle], impulses: &mut Impulses| {
@@ -572,6 +670,7 @@ impl Solver {
                     .collect();
                 impulses.extend(batches.into_iter().flatten());
             }
+            timer.split(|t| &mut t.integrate);
         }
         impulses
     }
@@ -596,5 +695,91 @@ fn parallel<T: Send>(a: &mut [T], f: impl Fn(usize, &mut T) + Sync + Send) {
             .with_min_len(1024)
             .enumerate()
             .for_each(|(i, x)| f(i, x))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PARAMS: [f32; 6] = [96., 850., 10., 0.85, 0., 0.];
+
+    #[test]
+    fn cached_contacts_match_full_grid_walk() {
+        let mut cached = Solver::new((91, 91), false);
+        let mut grid = Solver::new((91, 91), false);
+        let mut rng = fastrand::Rng::with_seed(19);
+        let mut particles = Vec::new();
+        for i in 0..4096 {
+            let pos = v(5. + (i % 64) as f32 * 1.08, 5. + (i / 64) as f32 * 1.08);
+            let mut q = Particle::new(pos, Water, 0.);
+            q.vel = v(rng.f32() - 0.5, rng.f32() - 0.5) * 8.;
+            particles.push(q);
+        }
+        let mut block = Box2::fixed(v(51., 42.), v(2., 2.));
+        block.owner = Some(RigidBodyHandle::from_raw_parts(1, 0));
+        for stage in 0..4 {
+            // Reuse both solvers as wet regions turn dry and then refill.
+            for (i, q) in particles.iter_mut().enumerate() {
+                let kind = match stage {
+                    0 => Water,
+                    1 | 2 => {
+                        if i % 7 == 0 {
+                            Smoke
+                        } else {
+                            Sand
+                        }
+                    }
+                    _ => KINDS[rng.usize(..KINDS.len())],
+                };
+                let vel = q.vel;
+                *q = Particle::new(q.p, kind, rng.f32());
+                q.vel = vel;
+            }
+            let mut reference = particles.clone();
+            let mut params = PARAMS;
+            if stage == 2 {
+                params[5] = 8.;
+            }
+            for _ in 0..6 {
+                let actual = cached.advance(&mut particles, &[block], params);
+                let expected = grid.step(
+                    &mut reference,
+                    &[block],
+                    params,
+                    &mut crate::profile::Timer::new(None),
+                    false,
+                );
+                assert_eq!(actual, expected);
+                for (a, b) in particles.iter().zip(&reference) {
+                    assert_eq!(
+                        (a.p, a.vel, a.kind, a.tag, a.life, a.exposure),
+                        (b.p, b.vel, b.kind, b.tag, b.life, b.exposure)
+                    );
+                }
+            }
+            if stage == 0 {
+                assert!(cached
+                    .neighborhoods
+                    .iter()
+                    .any(|n| n.water_only && n.contacts().is_some_and(|ids| !ids.is_empty())));
+            }
+        }
+    }
+
+    #[test]
+    fn packed_contacts_keep_heat_beyond_the_inline_capacity() {
+        let mut solver = Solver::new((30, 30), false);
+        for count in [30, 31, 40, 30] {
+            // The grid visits the first particle last. Air transfers heat even
+            // though its mass is excluded from the density sum.
+            let mut p = vec![Particle::new(v(10., 10.), Water, 0.); count];
+            p[0] = Particle::new(p[0].p, Fire, 0.);
+            solver.advance(&mut p, &[], PARAMS);
+            let near = &solver.neighborhoods[1];
+            assert_eq!(near.contacts().is_some(), count == 30);
+            assert_eq!(near.density, (count - 1) as f32);
+            assert!(p[1].exposure > 0.);
+        }
     }
 }
