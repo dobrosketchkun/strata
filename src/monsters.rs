@@ -15,15 +15,30 @@ pub enum Species {
     Wing,
     Eye,
     Spitter,
+    Wisp,
+    Puff,
+    Drake,
 }
-pub const NAMES: [&str; 5] = ["Pit tick", "Crag ox", "Razorwing", "Cinder eye", "Spitcap"];
+pub const NAMES: [&str; 8] = [
+    "Pit tick",
+    "Crag ox",
+    "Razorwing",
+    "Cinder eye",
+    "Spitcap",
+    "Frost wisp",
+    "Puffball",
+    "Cinder drake",
+];
 // Blood and flesh use the particle tag to retain their species through chunk saves.
-pub const TISSUE_COLORS: [(u32, u32); 5] = [
+pub const TISSUE_COLORS: [(u32, u32); 8] = [
     (0xd21c38, 0xff7966),
     (0xa6122b, 0xe96260),
     (0x9f37ce, 0xf58bdf),
     (0xfa660e, 0xffbc57),
     (0x78b91b, 0xd1ed72),
+    (0x36bfea, 0xc5faff),
+    (0x9a40c1, 0xffabe4),
+    (0xff551d, 0xffb256),
 ];
 impl Species {
     pub fn half(self) -> V {
@@ -33,16 +48,19 @@ impl Species {
             Wing => v(4., 3.),
             Eye => v(5., 5.),
             Spitter => v(5., 4.),
+            Wisp => v(4., 4.),
+            Puff => v(5., 5.),
+            Drake => v(8., 5.),
         }
     }
     pub fn health(self) -> i32 {
-        [20, 105, 27, 55, 43][self as usize]
+        [20, 105, 27, 55, 43, 36, 24, 85][self as usize]
     }
     fn flies(self) -> bool {
-        matches!(self, Wing | Eye)
+        matches!(self, Wing | Eye | Wisp)
     }
     fn range(self) -> f32 {
-        [23., 49., 41., 80., 67.][self as usize]
+        [23., 49., 41., 80., 67., 78., 29., 68.][self as usize]
     }
 }
 
@@ -71,7 +89,7 @@ pub struct Monster {
 pub struct Shot {
     pub pos: V,
     pub vel: V,
-    pub acid: bool,
+    pub material: Kind,
     life: u16,
 }
 #[derive(Default)]
@@ -186,6 +204,20 @@ impl Monster {
         let residue = match self.kind {
             Eye => Kind::Fire,
             Spitter => Kind::Etch,
+            Wisp => Kind::Frost,
+            Drake => Kind::Ash,
+            Puff => {
+                for i in 0..30 {
+                    let dir = V::from_angle(i as f32 * 2.4);
+                    self.shed(
+                        w,
+                        Kind::Spore,
+                        dir * 5.,
+                        dir * (18. + (i % 6) as f32 * 5.) - V::Y * 14.,
+                    );
+                }
+                return;
+            }
             _ => return,
         };
         for i in -2..=2 {
@@ -199,8 +231,31 @@ impl Monster {
             Wing => 78,
             Eye => 96,
             Spitter => 126,
+            Wisp => 118,
+            Puff => 68,
+            Drake => 140,
         };
         match self.kind {
+            Wisp | Drake => {
+                let cold = self.kind == Wisp;
+                let diff = self.last_seen - self.pos;
+                let time = (diff.length() / 76.).clamp(0.28, 1.);
+                let vel = if cold {
+                    self.aim * 74.
+                } else {
+                    diff / time - v(0., 48. * time)
+                };
+                for i in -1..=1 {
+                    shots.push(Shot {
+                        pos: self.pos,
+                        vel: V::from_angle(i as f32 * 0.22).rotate(vel),
+                        material: if cold { Kind::Frost } else { Kind::Burning },
+                        life: 115,
+                    });
+                }
+                self.vel = v(-self.facing * 26., if cold { -12. } else { -33. });
+                self.stun = 12;
+            }
             Eye | Spitter => {
                 let acid = self.kind == Spitter;
                 let vel = if acid {
@@ -213,9 +268,13 @@ impl Monster {
                 shots.push(Shot {
                     pos: self.pos,
                     vel,
-                    acid,
+                    material: if acid { Kind::Etch } else { Kind::Fire },
                     life: 130,
                 });
+            }
+            Puff => {
+                self.vel = self.aim * 62. - v(0., 21.);
+                self.dash = 36;
             }
             Tick => {
                 self.vel = v(self.facing * 53., -36.);
@@ -328,13 +387,16 @@ impl Monster {
                     Wing => 19,
                     Eye => 28,
                     Spitter => 36,
+                    Wisp => 27,
+                    Puff => 18,
+                    Drake => 42,
                 };
                 self.aim = d.normalize_or_zero();
             }
             if self.kind.flies() {
                 let offset = if !chasing {
                     v(5. * self.phase.cos(), 3. * self.phase.sin())
-                } else if self.kind == Eye {
+                } else if matches!(self.kind, Eye | Wisp) {
                     v(-self.facing * 42., -14. + self.phase.sin() * 11.)
                 } else {
                     v(-self.facing * 12., -9.)
@@ -357,7 +419,7 @@ impl Monster {
                 let stride = if chasing {
                     match self.kind {
                         Ox => 19.,
-                        Tick => 29.,
+                        Tick | Puff => 29.,
                         _ => 12.,
                     }
                 } else {
@@ -368,7 +430,7 @@ impl Monster {
                 } else {
                     goal.x - self.pos.x + 11. * (self.phase * 0.32).sin()
                 };
-                if self.kind == Spitter && sees && distance < 54. {
+                if matches!(self.kind, Spitter | Drake) && sees && distance < 54. {
                     dx = if distance < 22. {
                         -self.facing * 10.
                     } else {
@@ -403,10 +465,14 @@ impl Monster {
                 self.dash = 0;
                 self.vel = v(-self.facing * 25., -21.);
                 self.stun = 13;
+                if self.kind == Puff {
+                    self.hp = 0;
+                }
                 return Some((
                     match self.kind {
                         Ox => 30,
                         Wing => 14,
+                        Puff => 22,
                         _ => 10,
                     },
                     v(self.facing * 54., -28.),
@@ -454,10 +520,14 @@ impl Wildlife {
             ((221, 48), Eye),
             ((277, 90), Ox),
             ((334, 92), Spitter),
+            ((237, 425), Wisp),
+            ((65, 820), Puff),
+            ((251, 1174), Drake),
         ] {
             let p = xy(c) - base;
             if point_in(p, xy((CW, CH))) {
-                self.mobs.push(Monster::new(kind, p + offset))
+                self.mobs.push(Monster::new(kind, p + offset));
+                return;
             }
         }
         if (0..=4).contains(&key.0) && (0..=1).contains(&key.1) {
@@ -467,7 +537,18 @@ impl Wildlife {
             ((key.0 as u32 as u64) << 32 | key.1 as u32 as u64)
                 ^ (seed as u64).wrapping_mul(0x84d6b95baf54ae17),
         );
-        let Some(&kind) = [Tick, Tick, Wing, Eye, Ox, Spitter].get(rng.usize(0..10)) else {
+        use regions::Region;
+        if base.y < (regions::GROUND - 95) as f32 {
+            return;
+        }
+        let pool = match Region::at(base.y as i32 + CH / 2) {
+            Region::Pines => [Wing, Tick, Wing, Ox, Tick, Wing],
+            Region::Sump => [Tick, Tick, Wing, Eye, Ox, Spitter],
+            Region::Rime => [Wisp, Ox, Wisp, Tick, Wisp, Wing],
+            Region::Bloom => [Puff, Spitter, Puff, Wing, Puff, Spitter],
+            Region::Caldera => [Drake, Eye, Drake, Ox, Eye, Drake],
+        };
+        let Some(&kind) = pool.get(rng.usize(0..10)) else {
             return;
         };
         let mut mask = page.cells.clone();
@@ -486,6 +567,10 @@ impl Wildlife {
                 if (y - b - 2..y + b + pad).all(|j| {
                     j < CH && (x - a - 1..=x + a).all(|i| mask[(j * CW + i) as usize] == AIR)
                 }) {
+                    let at = base + xy((x, y));
+                    if regions::REGIONS.iter().any(|r| r.site().distance(at) < 81.) {
+                        continue;
+                    }
                     self.mobs.push(Monster::new(kind, offset + xy((x, y))));
                     return;
                 }
@@ -540,7 +625,8 @@ impl Wildlife {
             if m.hp <= 0 {
                 continue;
             }
-            if w.tick.is_multiple_of(12)
+            if m.kind != Drake
+                && w.tick.is_multiple_of(12)
                 && w.p.iter().any(|q| {
                     q.kind.hot()
                         && (q.p - m.pos)
@@ -578,7 +664,7 @@ impl Wildlife {
             if s.life == 0 {
                 return false;
             }
-            if s.acid {
+            if matches!(s.material, Kind::Etch | Kind::Burning) {
                 s.vel.y += 96. / 60.
             }
             let n = (s.vel.length() / 30.).ceil().max(1.) as usize;
@@ -588,26 +674,33 @@ impl Wildlife {
                     return false;
                 }
                 if let Some(q) = w.p.iter_mut().find(|q| {
-                    (q.kind == Kind::Water || !s.acid && q.kind == Kind::Blood)
+                    (q.kind == Kind::Water
+                        || s.material.hot() && matches!(q.kind, Kind::Blood | Kind::Brine))
                         && q.p.distance_squared(s.pos) < 1.2 * 1.2
                 }) {
-                    if !s.acid {
+                    if s.material == Kind::Frost {
+                        *q = Particle::new(q.p, Kind::Snow, w.rng.f32());
+                        w.add(s.pos, Kind::Frost);
+                    } else if s.material.hot() {
                         *q = Particle::new(q.p, Kind::Steam, w.rng.f32());
                     }
                     return false;
                 }
                 let stopped = cover(w, s.pos);
                 if !stopped && (player - s.pos).abs().cmple(v(3., 5.)).all() {
-                    hit = Some((if s.acid { 13 } else { 16 }, s.vel * 0.35));
+                    let damage = match s.material {
+                        Kind::Etch => 13,
+                        Kind::Frost => 10,
+                        Kind::Burning => 20,
+                        _ => 16,
+                    };
+                    hit = Some((damage, s.vel * 0.35));
                     return false;
                 }
                 if stopped {
                     let p = s.pos - s.vel.normalize_or_zero();
                     for i in -2..=2 {
-                        w.add(
-                            p + v(i as f32 * 0.4, 0.),
-                            if s.acid { Kind::Etch } else { Kind::Fire },
-                        )
+                        w.add(p + v(i as f32 * 0.4, 0.), s.material)
                     }
                     return false;
                 }
@@ -632,7 +725,7 @@ mod tests {
     use crate::mine::{Input, Mine, HOME, START};
     fn arena(kind: Species) -> Mine {
         let mut g = Mine::new(37);
-        g.world = World::new(crate::mine::SIZE, true, 37);
+        g.world = World::with_options(crate::mine::SIZE, 37, crate::mine::TERRAIN_OPTIONS);
         let floor = g.pos - g.origin;
         g.world.rect(0, floor.y as i32, g.world.size.0, 5, ROCK);
         g.world.rebuild();
@@ -646,13 +739,13 @@ mod tests {
     }
     #[test]
     fn all_attack_patterns() {
-        for kind in [Tick, Ox, Wing, Eye, Spitter] {
+        for kind in [Tick, Ox, Wing, Eye, Spitter, Wisp, Puff, Drake] {
             let mut g = arena(kind);
             let mut warned = false;
             let mut projectile = false;
             for _ in 0..210 {
                 g.advance(Input::default());
-                warned |= g.wildlife.mobs[0].windup > 0;
+                warned |= g.wildlife.mobs.first().is_some_and(|m| m.windup > 0);
                 projectile |= !g.wildlife.shots.is_empty();
                 if g.health < 100 {
                     break;
@@ -663,7 +756,7 @@ mod tests {
                 "{kind:?} failed: {:?}",
                 g.wildlife.mobs
             );
-            assert_eq!(projectile, matches!(kind, Eye | Spitter));
+            assert_eq!(projectile, matches!(kind, Eye | Spitter | Wisp | Drake));
             let health = g.health;
             for _ in 0..10 {
                 g.advance(Input::default());
@@ -773,7 +866,7 @@ mod tests {
     }
     #[test]
     fn heat_converts_remains_and_clears_species() {
-        let mut w = World::new((40, 40), true, 37);
+        let mut w = World::new((40, 40), 37);
         for (material, x) in [(Kind::Blood, 10.), (Kind::Meat, 30.)] {
             let mut q = Particle::new(v(x, 20.), material, 0.);
             q.tag = Wing as u8;
@@ -798,7 +891,7 @@ mod tests {
             g.wildlife.shots.push(Shot {
                 pos: g.pos - g.origin + v(46., -5.),
                 vel: v(0., 90.),
-                acid,
+                material: if acid { Kind::Etch } else { Kind::Fire },
                 life: 60,
             });
             for _ in 0..6 {
@@ -822,7 +915,7 @@ mod tests {
             g.wildlife.shots.push(Shot {
                 pos: v(270., 209.),
                 vel: v(0., 60.),
-                acid,
+                material: if acid { Kind::Etch } else { Kind::Fire },
                 life: 60,
             });
             g.advance(Input::default());

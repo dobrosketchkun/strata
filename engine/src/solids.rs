@@ -1,3 +1,4 @@
+//! Pixel geometry, joints, rigid-body contacts and fracture.
 use crate::{
     fluid::{Box2, Impulses, DT},
     *,
@@ -119,7 +120,7 @@ pub fn fracture(
     }
     (hit, pieces, dust)
 }
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Pose {
     pub pos: V,
     pub angle: f32,
@@ -139,6 +140,8 @@ impl Pose {
 }
 pub struct Piece {
     pub prop: Option<props::Prop>,
+    /// Material cell fastened to the background by a free-turning axle.
+    pub pivot: Option<Cell>,
     pub cells: Cells,
     pub stone: bool,
     pub origin: V,
@@ -160,6 +163,7 @@ impl Piece {
         let boxes = mesh(mask, size, min - origin);
         Self {
             prop: None,
+            pivot: None,
             cells,
             stone,
             origin,
@@ -203,7 +207,7 @@ pub struct Rigid {
     narrow: NarrowPhase,
     joints: ImpulseJointSet,
     ceiling: Handle,
-    chains: HashMap<Handle, ImpulseJointHandle>,
+    mounts: HashMap<Handle, ImpulseJointHandle>,
     multi: MultibodyJointSet,
     ccd: CCDSolver,
     terrain: Vec<ColliderHandle>,
@@ -212,7 +216,7 @@ pub struct Rigid {
     player: Option<Handle>,
 }
 impl Rigid {
-    pub fn new((w, h): Cell, player: bool) -> Self {
+    pub fn new((w, h): Cell, player: Option<V>) -> Self {
         let mut bodies = RigidBodySet::new();
         let mut colliders = ColliderSet::new();
         let size = xy((w, h));
@@ -228,14 +232,14 @@ impl Rigid {
                     .friction(0.82),
             );
         }
-        let player = player.then(|| {
+        let player = player.map(|half| {
             let b = bodies.insert(RigidBodyBuilder::kinematic_position_based());
-            colliders.insert_with_parent(ColliderBuilder::cuboid(2.35, 4.9), b, &mut bodies);
+            colliders.insert_with_parent(ColliderBuilder::cuboid(half.x, half.y), b, &mut bodies);
             b
         });
         Self {
             ceiling: bodies.insert(RigidBodyBuilder::fixed()),
-            chains: HashMap::new(),
+            mounts: HashMap::new(),
             parts: HashMap::new(),
             bodies,
             colliders,
@@ -266,23 +270,28 @@ impl Rigid {
     }
     // Each compound shape is built in chunk-local coordinates. A camera shift
     // translates retained colliders without rebuilding their acceleration trees.
-    pub fn mine_terrain(&mut self, cells: &[u8], delta: Cell, out: &mut Vec<Box2>) {
-        use crate::mine::{GRID, SIZE};
-        use crate::terrain::{AREA, CH, CW};
+    pub(crate) fn tiled_terrain(
+        &mut self,
+        cells: &[u8],
+        size: Cell,
+        (cw, ch): Cell,
+        delta: Cell,
+        out: &mut Vec<Box2>,
+    ) {
         let mut old = std::mem::take(&mut self.chunks);
         self.chunks.reserve(old.len());
         out.clear();
-        for cy in 0..GRID.1 {
-            for cx in 0..GRID.0 {
-                let pos = (cx * CW, cy * CH);
+        for cy in 0..size.1 / ch {
+            for cx in 0..size.0 / cw {
+                let pos = (cx * cw, cy * ch);
                 let prev = (pos.0 - delta.0, pos.1 - delta.1);
-                let rows = cells[(pos.1 * SIZE.0 + pos.0) as usize..]
-                    .chunks(SIZE.0 as usize)
-                    .take(CH as usize)
-                    .map(|row| &row[..CW as usize]);
+                let rows = cells[(pos.1 * size.0 + pos.0) as usize..]
+                    .chunks(size.0 as usize)
+                    .take(ch as usize)
+                    .map(|row| &row[..cw as usize]);
                 let cached = old.remove(&prev);
                 let tile = match cached {
-                    Some(tile) if rows.clone().eq(tile.cells.chunks(CW as usize)) => {
+                    Some(tile) if rows.clone().eq(tile.cells.chunks(cw as usize)) => {
                         if pos != prev {
                             if let Some(h) = tile.collider {
                                 self.colliders[h].set_translation(rv(xy(pos)));
@@ -295,11 +304,11 @@ impl Rigid {
                             self.colliders
                                 .remove(h, &mut self.islands, &mut self.bodies, true);
                         }
-                        let mut cells = Vec::with_capacity(AREA);
+                        let mut cells = Vec::with_capacity((cw * ch) as usize);
                         for row in rows {
                             cells.extend_from_slice(row);
                         }
-                        let boxes = mesh(cells.clone(), (CW, CH), V::ZERO);
+                        let boxes = mesh(cells.clone(), (cw, ch), V::ZERO);
                         let collider = (!boxes.is_empty()).then(|| {
                             self.colliders.insert(
                                 ColliderBuilder::new(shape(&boxes))
@@ -352,14 +361,24 @@ impl Rigid {
             let joint = RopeJointBuilder::new(c.length)
                 .local_anchor1(point![c.anchor.x, c.anchor.y])
                 .local_anchor2(point![props::HOOK.x, props::HOOK.y]);
-            self.chains
+            self.mounts
                 .insert(h, self.joints.insert(self.ceiling, h, joint, true));
+        }
+        if let Some(cell) = piece.pivot {
+            let local = center(cell) - piece.origin;
+            let anchor = s.pos + s.rotate(local);
+            let joint = RevoluteJointBuilder::new()
+                .local_anchor1(point![anchor.x, anchor.y])
+                .local_anchor2(point![local.x, local.y]);
+            self.mounts
+                .insert(h, self.joints.insert(self.ceiling, h, joint, true));
+            self.bodies[h].set_angular_damping(0.18);
         }
         self.parts.insert(h, piece);
         h
     }
     pub fn remove(&mut self, h: Handle) -> Piece {
-        self.chains.remove(&h);
+        self.mounts.remove(&h);
         self.bodies.remove(
             h,
             &mut self.islands,
@@ -371,7 +390,10 @@ impl Rigid {
         self.parts.remove(&h).unwrap()
     }
     pub fn sever(&mut self, h: Handle) {
-        if let Some(j) = self.chains.remove(&h) {
+        if self.parts[&h].pivot.is_some() {
+            return;
+        }
+        if let Some(j) = self.mounts.remove(&h) {
             self.joints.remove(j, true);
             self.parts.get_mut(&h).unwrap().prop = Some(props::Prop::Weight(None));
         }
@@ -408,11 +430,11 @@ impl Rigid {
         let delta = p - gv(*self.bodies[h].translation());
         if let Some(props::Prop::Weight(Some(c))) = &mut self.parts.get_mut(&h).unwrap().prop {
             c.anchor += delta;
-            self.joints
-                .get_mut(self.chains[&h])
-                .unwrap()
-                .data
-                .set_local_anchor1(point![c.anchor.x, c.anchor.y]);
+        }
+        if let Some(&joint) = self.mounts.get(&h) {
+            let data = &mut self.joints.get_mut(joint).unwrap().data;
+            let anchor = data.local_anchor1() + rv(delta);
+            data.set_local_anchor1(anchor);
         }
         self.bodies[h].set_translation(rv(p), true)
     }

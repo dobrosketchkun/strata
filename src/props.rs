@@ -1,37 +1,15 @@
 use crate::{
-    solids::{Handle, Piece, Pose},
     terrain::{Page, CH, CW},
     world::World,
     *,
 };
-
-#[derive(Clone, Copy, Debug)]
-pub struct Chain {
-    pub anchor: V,
-    pub length: f32,
-    pub links: u8,
+pub use strata_engine::props::{Chain, Prop, HOOK};
+pub(crate) trait PropArt {
+    fn id(self) -> u8;
+    fn color(self, cell: Cell, tick: usize) -> u32;
 }
-
-#[derive(Clone, Copy, Debug)]
-pub enum Prop {
-    Crate,
-    Keg { armed: bool },
-    Weight(Option<Chain>),
-}
-
-pub const HOOK: V = V::new(0., -4.5);
-impl Prop {
-    pub fn chain(self) -> Option<Chain> {
-        if let Self::Weight(chain) = self {
-            chain
-        } else {
-            None
-        }
-    }
-    pub fn armed(self) -> bool {
-        matches!(self, Self::Keg { armed: true })
-    }
-    pub fn id(self) -> u8 {
+impl PropArt for Prop {
+    fn id(self) -> u8 {
         match self {
             Self::Crate => 28,
             Self::Keg { armed: false } => 29,
@@ -40,7 +18,7 @@ impl Prop {
             Self::Weight(Some(c)) => 31 + c.links,
         }
     }
-    pub fn color(self, (x, y): Cell, tick: usize) -> u32 {
+    fn color(self, (x, y): Cell, tick: usize) -> u32 {
         match self {
             Self::Crate => match (x, y) {
                 (0 | 9, 0 | 9) => 0x29333d,
@@ -77,39 +55,7 @@ impl Prop {
             },
         }
     }
-    pub fn spawn(self, w: &mut World, pos: V) -> Handle {
-        let n = match self {
-            Self::Crate => 10,
-            Self::Keg { .. } => 8,
-            Self::Weight(_) => 9,
-        };
-        let cells = (0..n)
-            .flat_map(|x| (0..n).map(move |y| (x, y)))
-            .filter(|&(x, y)| match self {
-                Self::Crate => true,
-                Self::Keg { .. } => !(x == 0 || x == 7) || (1..7).contains(&y),
-                Self::Weight(_) => (x - 4) * (x - 4) + (y - 4) * (y - 4) <= 20,
-            })
-            .collect();
-        let mut piece = Piece::new(cells, matches!(self, Self::Weight(_)));
-        piece.prop = Some(self);
-        w.rigid.insert(
-            piece,
-            Pose {
-                pos,
-                ..Default::default()
-            },
-        )
-    }
-    pub fn weight(anchor: V, length: f32) -> Self {
-        Self::Weight(Some(Chain {
-            anchor,
-            length,
-            links: 3,
-        }))
-    }
 }
-
 // A prop is generated once, by the page owning its original center. Its
 // subsequent location and damage state belong to the moving piece.
 pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
@@ -128,6 +74,14 @@ pub fn populate(seed: u32, k: Cell, page: &Page, offset: V, w: &mut World) {
         }
     }
     if (0..=4).contains(&k.0) && (0..=2).contains(&k.1) {
+        return;
+    }
+    if regions::REGIONS.iter().any(|r| {
+        (r.site() - start - xy((CW, CH)) * 0.5)
+            .abs()
+            .cmple(v(68., 60.))
+            .all()
+    }) {
         return;
     }
     let mut rng = fastrand::Rng::with_seed(

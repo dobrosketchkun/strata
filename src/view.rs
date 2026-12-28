@@ -1,6 +1,8 @@
+use crate::props::PropArt;
 use crate::{
     fluid::{Kind::*, COLORS, NAMES},
     mine::Mine,
+    regions::{Region, Region::*},
     world::World,
     *,
 };
@@ -37,6 +39,7 @@ pub struct Canvas {
     wet: Vec<bool>,
     rock: Vec<(Cell, u32)>,
     vignette: Vec<u32>,
+    backdrops: Vec<Vec<u32>>,
 }
 impl Canvas {
     pub fn new((w, h): Cell) -> Self {
@@ -49,6 +52,7 @@ impl Canvas {
             wet: vec![false; n],
             rock: Vec::new(),
             vignette: Vec::new(),
+            backdrops: Vec::new(),
         }
     }
     pub fn inspect(&self, (x, y): Cell) -> (&'static str, u32) {
@@ -70,9 +74,11 @@ impl Canvas {
             32 => "Chain - 1 hit left",
             33 => "Chain - 2 hits left",
             34 => "Chain - 3 hits left",
-            35..=39 => monsters::NAMES[(self.ids[i] - 35) as usize],
-            40 => "Cinder bolt",
-            41 => "Etchant glob",
+            35..=42 => monsters::NAMES[(self.ids[i] - 35) as usize],
+            43 => "Cinder bolt",
+            44 => "Etchant glob",
+            45 => "Frost shard",
+            46 => "Burning oil glob",
             id => NAMES[(id - PARTICLE_ID) as usize],
         };
         (name, self.rgb[i])
@@ -169,6 +175,111 @@ impl Canvas {
                 bg.put(cell(p + v(24., -16.)), 0xc17f41, 0)
             }
         }
+        for region in [Pines, Rime, Bloom, Caldera] {
+            let mut layer = Self::new((640, 360));
+            for x in 0..640 {
+                let t = x as f32 * std::f32::consts::TAU / 640.;
+                let peak =
+                    158. + 27. * (t * 4.).sin() + 16. * (t * 9.).cos() + 6. * (t * 23.).sin();
+                let ridge = 179. + 18. * (t * 3.).sin() + 9. * (t * 11.).cos();
+                for y in 0..360 {
+                    let z = y as f32;
+                    let mottled = (0.45
+                        + 0.22 * (t * 7. + z * 0.022).cos()
+                        + 0.2 * (t * 17. - z * 0.05).sin())
+                    .clamp(0., 1.);
+                    let c = match region {
+                        Pines => {
+                            let sun = (v(x as f32, z) - v(205., 112.)).length();
+                            if z >= ridge + 26. {
+                                0x234b50
+                            } else if z >= ridge {
+                                0x3c6866
+                            } else if z >= peak {
+                                if z < peak + 5. + 7. * (t * 35.).sin() {
+                                    0xd1e5d8
+                                } else {
+                                    0x6c959c
+                                }
+                            } else if sun < 13. {
+                                0xfff4b8
+                            } else {
+                                let sky = blend(0x326b9c, 0xffd69c, (z / 176.).clamp(0., 1.));
+                                blend(sky, 0xffecae, (1. - sun / 52.).max(0.).powi(2))
+                            }
+                        }
+                        Rime => blend(0x07142e, 0x245274, mottled),
+                        Bloom => blend(0x100e26, 0x33335c, mottled),
+                        Caldera => blend(0x1e0d1d, 0x6a241e, mottled),
+                        _ => unreachable!(),
+                    };
+                    layer.put((x, y), c, 0)
+                }
+            }
+            for _ in 0..80 {
+                let x = rng.i32(0..640);
+                let y = rng.i32(0..360);
+                let h = rng.i32(16..58);
+                match region {
+                    Pines => {
+                        let base = 207. + 19. * (x as f32 * 0.029).sin();
+                        for i in 0..h {
+                            let span = (h - i) / 7 + i % 7 / 3;
+                            for a in -span..=span {
+                                layer.put((x + a, base as i32 - i), 0x275356, 0)
+                            }
+                        }
+                        if y < 128 {
+                            for j in 0..3 {
+                                let r = rng.i32(5..24);
+                                for a in -r..r {
+                                    layer.put((x + a, y + j), 0xe4caba, 0)
+                                }
+                            }
+                        }
+                    }
+                    Rime => {
+                        for j in 0..h * 2 {
+                            let span = (h * 2 - j) / 9;
+                            for a in -span..=span {
+                                layer.put(
+                                    (x + a + j / 6, y + j),
+                                    if a <= 0 { 0x122946 } else { 0x193755 },
+                                    0,
+                                )
+                            }
+                        }
+                    }
+                    Bloom => {
+                        for j in 0..h {
+                            let u = x + (3. * (j as f32 / 13.).sin()) as i32;
+                            layer.put((u, y + j), 0x191933, 0);
+                            layer.put((u + 1, y + j), 0x191933, 0);
+                            if j % 13 == 0 {
+                                layer.put((u + 2, y + j), 0x528083, 0)
+                            }
+                        }
+                        for a in -h / 3..=h / 3 {
+                            let cap = ((h * h / 9 - a * a) as f32).sqrt() as i32 / 2;
+                            for j in 0..cap {
+                                layer.put((x + a, y - j), 0x211834, 0)
+                            }
+                        }
+                    }
+                    Caldera => {
+                        for i in 0..h / 3 {
+                            for j in i / 3..h + i / 3 {
+                                layer.put((x + i, y + j), 0x30121e, 0)
+                            }
+                        }
+                        layer.put((x, y), 0xf96e38, 0);
+                        layer.glow(xy((x, y)), 6, 0x6c2815, 0.8);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            bg.backdrops.push(layer.rgb);
+        }
         bg
     }
     pub fn render(&mut self, w: &World, offset: Cell, origin: Cell, bg: Option<&Canvas>) {
@@ -182,15 +293,50 @@ impl Canvas {
             let a = ((x0 as f32 * 0.47).floor() as i32).rem_euclid(bg.w) as usize;
             let b = (y0 as f32 * 0.47).floor() as i32;
             for (y, row) in self.rgb.chunks_mut(width).enumerate() {
-                let start = (b + y as i32).rem_euclid(bg.h) as usize * bg.w as usize;
-                let source = &bg.rgb[start..start + bg.w as usize];
+                let region = Region::at(y0 + y as i32);
+                let which = match region {
+                    Pines => 0,
+                    Rime => 1,
+                    Bloom => 2,
+                    Caldera => 3,
+                    Sump => 4,
+                };
+                let sy = if region == Pines {
+                    (b + y as i32 + 401).clamp(0, bg.h - 1)
+                } else {
+                    (b + y as i32).rem_euclid(bg.h)
+                };
+                let start = sy as usize * bg.w as usize;
+                let source =
+                    &bg.backdrops.get(which).unwrap_or(&bg.rgb)[start..start + bg.w as usize];
                 let mut col = a;
-                let mut dest = row;
+                let mut dest = &mut *row;
                 while !dest.is_empty() {
                     let len = dest.len().min(source.len() - col);
                     dest[..len].copy_from_slice(&source[col..col + len]);
                     dest = &mut dest[len..];
                     col = 0;
+                }
+                // Fade the distant scenery as the camera passes a layer edge.
+                let wy = y0 + y as i32;
+                let next = Region::at(wy + 32);
+                if next != region && bg.backdrops.len() == 4 {
+                    let boundary = match region {
+                        Pines => regions::GROUND + 75,
+                        Sump => 260,
+                        _ => wy + 380 - (wy - 260).rem_euclid(380),
+                    };
+                    let t = 1. - (boundary - wy) as f32 / 32.;
+                    let layer = match next {
+                        Rime => &bg.backdrops[1],
+                        Bloom => &bg.backdrops[2],
+                        Caldera => &bg.backdrops[3],
+                        _ => &bg.rgb,
+                    };
+                    let start = (b + y as i32).rem_euclid(bg.h) as usize * bg.w as usize;
+                    for (x, c) in row.iter_mut().enumerate() {
+                        *c = blend(*c, layer[start + (x + a) % bg.w as usize], t)
+                    }
                 }
             }
         } else {
@@ -219,7 +365,7 @@ impl Canvas {
                 && ((self.wet[k - 1] && self.wet[k + 1])
                     || (self.wet[k - width] && self.wet[k + width]))
             {
-                self.rgb[k] = if w.mine { 0x13739e } else { 0x2781cf };
+                self.rgb[k] = if bg.is_some() { 0x13739e } else { 0x2781cf };
                 self.ids[k] = PARTICLE_ID + Water as u8
             }
         }
@@ -250,7 +396,7 @@ impl Canvas {
                     ),
                     _ => COLORS[m as usize],
                 };
-                if m == Water && w.mine {
+                if m == Water && bg.is_some() {
                     c = if k >= width && !self.wet[k - width] {
                         0x67e0e6
                     } else {
@@ -259,6 +405,12 @@ impl Canvas {
                 }
                 if m == Oil {
                     c += ((q.exposure * 210.).min(65.) as u32) << 16
+                }
+                if m == Lava && i % 21 == 0 {
+                    self.glow(p, 13, 0x521400, 0.7)
+                }
+                if m == Glow && i % 6 == 0 {
+                    self.glow(p, 10, 0x593609, 0.65)
                 }
                 if matches!(m, Fire | Burning) {
                     fires.push(p);
@@ -296,7 +448,7 @@ impl Canvas {
         let mut lamps = vec![];
         // Cache only interior stone. Exposed edges, lights, damage and
         // temperature still update every frame. World keys survive scrolling.
-        if w.mine && self.rock.is_empty() {
+        if bg.is_some() && self.rock.is_empty() {
             self.rock.resize(self.rgb.len(), ((i32::MIN, i32::MIN), 0));
         }
         let first = x0.rem_euclid(self.w);
@@ -313,7 +465,7 @@ impl Canvas {
                 let side = w.at((x - 1, y)) == AIR || w.at((x + 1, y)) == AIR;
                 let wx = x0 + i;
                 let wy = y0 + j;
-                if w.mine && m == ROCK && !above && !below && !side {
+                if bg.is_some() && m == ROCK && !above && !below && !side {
                     let col = first + i;
                     let k = line + if col >= self.w { col - self.w } else { col };
                     let entry = &mut self.rock[k as usize];
@@ -335,8 +487,19 @@ impl Canvas {
                     below,
                     side,
                     w.at((x, y - 3)) == WOOD && w.at((x, y + 3)) == WOOD,
-                    w.mine,
+                    bg.is_some(),
                 );
+                if m == WOOD
+                    && Region::at(wy) == Pines
+                    && bg.is_some()
+                    && !(178..226).contains(&wx)
+                    && (w.at((x - 5, y)) == WOOD || w.at((x + 5, y)) == WOOD)
+                {
+                    c = tint(
+                        if above { 0x7daa54 } else { 0x255536 },
+                        ((wx * 7 + wy * 13).rem_euclid(27) - 13) as f32,
+                    );
+                }
                 if m == LAMP && w.at((x - 1, y)) != LAMP && w.at((x, y - 1)) != LAMP {
                     lamps.push(v(i as f32 + 1., j as f32 + 1.))
                 }
@@ -393,6 +556,19 @@ impl Canvas {
                         }
                         let (a, b) = local;
                         let m = if piece.stone { ROCK } else { WOOD };
+                        if let Some((cx, cy)) = piece.pivot {
+                            let d2 = (cx - a).pow(2) + (cy - b).pow(2);
+                            if d2 <= 20 {
+                                let brass = match d2 {
+                                    0..=2 => 0x263340,
+                                    3..=6 => 0xa36330,
+                                    7..=12 => 0xffcf70,
+                                    _ => 0x543624,
+                                };
+                                self.put((x, y), brass, m);
+                                continue;
+                            }
+                        }
                         let col = surface(
                             m,
                             local,
@@ -400,14 +576,14 @@ impl Canvas {
                             !piece.cells.contains(&(a, b + 1)),
                             false,
                             piece.cells.contains(&(a, b + 3)),
-                            w.mine,
+                            bg.is_some(),
                         );
                         self.put((x, y), col, m)
                     }
                 }
             }
         }
-        if w.mine {
+        if bg.is_some() {
             for p in lamps {
                 self.glow(
                     p,
@@ -437,6 +613,9 @@ impl Canvas {
                 Wing => (0x974fb5, 0xf995d8, 0x522766, 0x98ffdf),
                 Eye => (0xcd432c, 0xff992b, 0x76253e, 0xfff097),
                 Spitter => (0x489749, 0xb1d72f, 0x1e5550, 0xf6fa8c),
+                Wisp => (0x2abce4, 0xbcfaff, 0x20619d, 0xffffff),
+                Puff => (0xce4f98, 0xffb6cf, 0x652b62, 0xfffa8b),
+                Drake => (0xe45126, 0xffb52b, 0x6a2234, 0xfffb83),
             };
             let glow = if m.windup > 0 {
                 1.
@@ -466,6 +645,34 @@ impl Canvas {
                 )
             };
             let sprite: &[&str] = match m.kind {
+                Wisp => &[
+                    "...hh...", "..#hh#..", ".#hbbh#.", "#bbEEbb#", "#sbEEbs#", ".#sbbs#.",
+                    "..#ss#..", "...h#...",
+                ],
+                Puff => &[
+                    "...####...",
+                    "..#hbbh#..",
+                    ".#bbhhbb#.",
+                    "#hbbbbbbh#",
+                    "#bbsbsbsb#",
+                    ".##ssss##.",
+                    "..#hEEh#..",
+                    "..#bbbs#..",
+                    "..#s##s#..",
+                    "..##..##..",
+                ],
+                Drake => &[
+                    "......h...h.....",
+                    "....h#b#.#b#..h.",
+                    "...#bbbh#bbb##b#",
+                    "..#hbbbbbbhbEEb#",
+                    "##bbbbssbbbsbbb#",
+                    "bsbbssbbssb####.",
+                    "#sssbbsbbsshbb#.",
+                    "..##ss##ss####..",
+                    "...#b#..#b#.....",
+                    "...###..###.....",
+                ],
                 Tick => &[".####.", "#bbhh#", "#sbbEe", "#ss#h#"],
                 Ox => &[
                     "...#####.........",
@@ -505,12 +712,31 @@ impl Canvas {
                     ".##s###s##.",
                 ],
             };
-            let crouch = if m.windup > 0 && matches!(m.kind, Tick | Ox) {
+            let crouch = if m.windup > 0 && matches!(m.kind, Tick | Ox | Puff | Drake) {
                 1
             } else {
                 0
             };
             match m.kind {
+                Wisp => {
+                    for i in 0..4 {
+                        let p =
+                            V::from_angle(m.phase + i as f32 * std::f32::consts::FRAC_PI_2) * 6.;
+                        dot(p.x.round() as i32, p.y.round() as i32, bright);
+                    }
+                }
+                Puff => {
+                    for i in [-3, 0, 3] {
+                        dot(i, -6 + bob, eye)
+                    }
+                }
+                Drake => {
+                    for i in 0..5 {
+                        dot(-8 - i, bob - i / 2, if i == 4 { bright } else { base })
+                    }
+                    dot(-4 + step, 4, bright);
+                    dot(1 - step, 4, bright);
+                }
                 Wing => {
                     for side in [-1, 1] {
                         for i in 2..=8 {
@@ -586,7 +812,7 @@ impl Canvas {
             }
             if m.windup > 0 {
                 let a = pos + m.aim * (m.kind.half().x + 1.);
-                if matches!(m.kind, Eye | Spitter) {
+                if matches!(m.kind, Eye | Spitter | Wisp | Drake) {
                     self.glow(a, 7, eye, 0.9);
                     for i in 0..4 {
                         let p = a + V::from_angle(i as f32 * 1.57 + m.phase * 2.)
@@ -614,10 +840,11 @@ impl Canvas {
         }
         for s in &g.wildlife.shots {
             let p = s.pos - offset;
-            let (col, id) = if s.acid {
-                (0x9afa37, 41)
-            } else {
-                (0xff6627, 40)
+            let (col, id) = match s.material {
+                Etch => (0x9afa37, 44),
+                Frost => (0x70ebff, 45),
+                Burning => (0xffba32, 46),
+                _ => (0xff6627, 43),
             };
             self.line(p - s.vel.normalize_or_zero() * 4., p, col, id);
             self.glow(p, 8, col, 0.85);
@@ -795,6 +1022,7 @@ fn surface(
         - 6) as f32;
     let a = x as f32;
     let b = y as f32;
+    let region = if mine { Region::at(y) } else { Sump };
     match m {
         LAMP => 0xffcf52,
         ORE => tint(0xcc7834, n * 5.),
@@ -805,6 +1033,16 @@ fn surface(
                 0x647fb5
             }
         }
+        WOOD if region == Bloom => tint(
+            if vertical {
+                0x4d886e
+            } else if above {
+                0x78f8b3
+            } else {
+                0x93437e
+            },
+            n * 3.,
+        ),
         WOOD => {
             if above {
                 0xdb974d
@@ -819,9 +1057,34 @@ fn surface(
                 )
             }
         }
-        _ if above && mine => tint(if n > 0. { 0x94b078 } else { 0x5d8573 }, n * 2.),
+        _ if above && mine => tint(
+            match region {
+                Rime => 0xa3eeff,
+                Bloom => 0x62dd98,
+                Caldera => 0xf1854e,
+                Pines => 0xa1cf51,
+                Sump => {
+                    if n > 0. {
+                        0x94b078
+                    } else {
+                        0x5d8573
+                    }
+                }
+            },
+            n * 2.,
+        ),
         _ => tint(
-            if mine { 0x2c2b3c } else { 0x516276 },
+            if mine {
+                match region {
+                    Sump => 0x2c2b3c,
+                    Pines => 0x5c4234,
+                    Rime => 0x36638b,
+                    Bloom => 0x402749,
+                    Caldera => 0x41232a,
+                }
+            } else {
+                0x516276
+            },
             n + 10. * (b * 0.78 + a * 0.17 + (a * 0.17).sin() * 1.8).sin()
                 + 6. * (a * 0.18 + b * 0.24).sin()
                 + if side || below || above { 19. } else { 0. },

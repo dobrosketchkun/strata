@@ -1,3 +1,4 @@
+//! Shared simulation state and editing operations.
 use crate::{fluid::*, solids::*, *};
 use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -11,6 +12,20 @@ pub enum Tool {
     Corrode,
 }
 use Tool::*;
+/// Simulation policies chosen by the host when a world is created.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WorldOptions {
+    /// Reuse terrain colliders in tiles of this size. Both axes must divide the world.
+    pub tile_size: Option<Cell>,
+    /// Pin rock and boundary timber where the world continues beyond the window.
+    pub bedrock: bool,
+    /// Clear smoke at the outer boundary.
+    pub vent_smoke: bool,
+    /// Create a kinematic collider with these half-extents for the host's player.
+    pub player_half: Option<V>,
+    /// Blasts produce fire and shockwaves and can ignite nearby powder.
+    pub incendiary_blasts: bool,
+}
 pub struct World {
     pub size: Cell,
     pub cells: Vec<u8>,
@@ -21,7 +36,7 @@ pub struct World {
     pub actors: Vec<Box2>,
     pub shockwaves: Vec<(V, f32)>,
     fixed: usize,
-    pub mine: bool,
+    options: WorldOptions,
     pub tick: usize,
     pub heat: HashMap<Cell, f32>,
     pub rng: fastrand::Rng,
@@ -30,22 +45,36 @@ pub struct World {
     pub overflow: bool,
 }
 impl World {
-    pub fn new(size: Cell, mine: bool, seed: u64) -> Self {
+    /// Make a closed tank. The origin is at the top left and positive Y points down.
+    pub fn new(size: Cell, seed: u64) -> Self {
+        Self::with_options(size, seed, WorldOptions::default())
+    }
+    pub fn with_options(size: Cell, seed: u64, options: WorldOptions) -> Self {
+        assert!(
+            size.0 >= 2 && size.1 >= 2,
+            "world dimensions must each be at least two pixels"
+        );
+        if let Some((x, y)) = options.tile_size {
+            assert!(
+                x > 0 && y > 0 && size.0 % x == 0 && size.1 % y == 0,
+                "terrain tiles must divide the world"
+            );
+        }
         Self {
             size,
             cells: vec![0; (size.0 * size.1) as usize],
             p: vec![],
-            rigid: Rigid::new(size, mine),
+            rigid: Rigid::new(size, options.player_half),
             params: [96., 850., 10., 0.85, 0., 0.],
             boxes: vec![],
             actors: vec![],
             shockwaves: vec![],
             fixed: 0,
-            mine,
+            options,
             tick: 0,
             heat: HashMap::new(),
             rng: fastrand::Rng::with_seed(seed),
-            solver: Solver::new(size, mine),
+            solver: Solver::new(size, options.vent_smoke),
             blasts: vec![],
             overflow: false,
         }
@@ -84,12 +113,15 @@ impl World {
             }
         }
     }
+    /// Refresh collision geometry after a batch of direct terrain edits.
     pub fn rebuild(&mut self) {
         self.rebuild_shifted((0, 0));
     }
-    pub(crate) fn rebuild_shifted(&mut self, delta: Cell) {
-        if self.mine && self.size == mine::SIZE {
-            self.rigid.mine_terrain(&self.cells, delta, &mut self.boxes);
+    /// Reuse unchanged tiles after translating the previous terrain by delta cells.
+    pub fn rebuild_shifted(&mut self, delta: Cell) {
+        if let Some(tile) = self.options.tile_size {
+            self.rigid
+                .tiled_terrain(&self.cells, self.size, tile, delta, &mut self.boxes);
         } else {
             self.boxes = mesh(self.cells.clone(), self.size, V::ZERO);
             self.rigid.terrain(&self.boxes);
@@ -167,7 +199,7 @@ impl World {
         for g in groups(self.mask(timber)) {
             if g.iter().any(|&(x, y)| {
                 y == self.size.1 - 1
-                    || self.mine && (x == 0 || y == 0 || x == self.size.0 - 1)
+                    || self.options.bedrock && (x == 0 || y == 0 || x == self.size.0 - 1)
                     || DIR.iter().any(|&(a, b)| {
                         let m = self.at((x + a, y + b));
                         m == ROCK
@@ -180,7 +212,7 @@ impl World {
             for &c in &g {
                 self.set(c, AIR)
             }
-            self.spawn(g, false, None, V::ZERO, 0.)
+            self.spawn(g, false, None, V::ZERO, 0., None)
         }
     }
     fn spawn(
@@ -190,8 +222,10 @@ impl World {
         parent: Option<(Pose, V)>,
         point: V,
         energy: f32,
+        pivot: Option<Cell>,
     ) {
-        let piece = Piece::new(group, stone);
+        let mut piece = Piece::new(group, stone);
+        piece.pivot = pivot;
         let mut s = Pose {
             pos: piece.origin,
             ..Default::default()
@@ -255,7 +289,7 @@ impl World {
             if self.rigid.parts.len() >= 180 {
                 dust.extend(chip)
             } else {
-                self.spawn(chip, stone, parent, point, e)
+                self.spawn(chip, stone, parent, point, e, None)
             }
         }
         self.dust(dust, stone, parent, point, e);
@@ -287,7 +321,8 @@ impl World {
             if e > 0. && g.len() < 8 {
                 self.dust(g, stone, parent, point, 0.)
             } else {
-                self.spawn(g, stone, parent, point, 0.)
+                let pivot = piece.pivot.filter(|c| g.contains(c));
+                self.spawn(g, stone, parent, point, 0., pivot)
             }
         }
     }
@@ -299,13 +334,13 @@ impl World {
         };
         if tool == Blast {
             self.blasts.push((p, r, self.tick));
-            if self.mine {
+            if self.options.incendiary_blasts {
                 self.shockwaves.push((p, r));
             }
             for q in &mut self.p {
                 let d = q.p - p;
                 q.vel += d.normalize_or_zero() * (115. - d.length() * 38. / r).max(0.);
-                if self.mine && q.kind == Kind::Spark && d.length() < r + 3. {
+                if self.options.incendiary_blasts && q.kind == Kind::Spark && d.length() < r + 3. {
                     q.exposure = 1.
                 }
             }
@@ -366,7 +401,7 @@ impl World {
             if cells.is_empty() {
                 continue;
             }
-            let hit = if self.mine && stone && tool == Blast {
+            let hit = if self.options.bedrock && stone && tool == Blast {
                 let hit: Cells = cells
                     .into_iter()
                     .filter(|&c| center(c).distance(p) < r + self.rng.f32() * 2. - 1.)
@@ -379,7 +414,7 @@ impl World {
             if hit.is_empty() {
                 continue;
             }
-            if stone && !self.mine {
+            if stone && !self.options.bedrock {
                 let size = self.size;
                 let anchored = |g: &Cells| {
                     g.iter()
@@ -394,7 +429,7 @@ impl World {
                             for &c in &part {
                                 self.set(c, AIR)
                             }
-                            self.spawn(part, true, None, p, 0.)
+                            self.spawn(part, true, None, p, 0., None)
                         }
                     }
                 }
@@ -408,7 +443,7 @@ impl World {
             self.release();
             self.rebuild()
         }
-        if self.mine && tool == Blast {
+        if self.options.incendiary_blasts && tool == Blast {
             for _ in 0..14 {
                 let d = v(self.rng.f32() - 0.5, self.rng.f32() - 0.5) * 4.;
                 self.add(p + d, Kind::Fire)
@@ -429,7 +464,7 @@ impl World {
             if q.kind.hot() {
                 hot.insert(c);
             }
-            if matches!(q.kind, Water | Blood) {
+            if matches!(q.kind, Water | Blood | Brine) {
                 wet.insert(c);
             }
             if q.kind == Burning {
@@ -499,10 +534,10 @@ impl World {
                     count += 1
                 }
             }
-            if self.mine || count >= 8 {
+            if self.options.incendiary_blasts || count >= 8 {
                 self.cut(
                     p,
-                    if self.mine {
+                    if self.options.incendiary_blasts {
                         12.
                     } else {
                         (3. + (count as f32).sqrt()).min(13.)
@@ -541,13 +576,20 @@ impl World {
             }
         }
     }
+    /// Step one 60 Hz tick. Pass the configured player's center and velocity if present.
     pub fn advance(&mut self, player: Option<(V, V)>) {
         self.tick += 1;
         self.blasts.retain(|b| self.tick - b.2 < 19);
         self.boxes.truncate(self.fixed);
         if let Some((pos, vel)) = player {
             self.rigid.player(pos, vel);
-            let mut b = Box2::fixed(pos, v(2.35, 5.));
+            let mut b = Box2::fixed(
+                pos,
+                self.options
+                    .player_half
+                    .expect("configure player_half before stepping a player")
+                    + v(0., 0.1),
+            );
             b.vel = vel;
             self.boxes.push(b)
         }
@@ -581,10 +623,10 @@ impl World {
             self.cut(p, 16., Blast)
         }
         if self.tick.is_multiple_of(4)
-            && self
-                .p
-                .iter()
-                .any(|q| (Kind::Ore as u8..=Kind::Etch as u8).contains(&(q.kind as u8)))
+            && self.p.iter().any(|q| {
+                (Kind::Ore as u8..=Kind::Etch as u8).contains(&(q.kind as u8))
+                    || matches!(q.kind, Kind::Salt | Kind::Brine | Kind::Ash | Kind::Glow)
+            })
         {
             self.react()
         }

@@ -13,6 +13,59 @@ fn total(w: &World) -> usize {
         + w.rigid.parts.values().map(|b| b.cells.len()).sum::<usize>()
 }
 #[test]
+fn mechanisms_respond_to_particle_load() {
+    for n in [17, 18] {
+        let mut w = scene(n);
+        assert_eq!(w.rigid.parts.len(), 1);
+        let h = *w.rigid.parts.keys().next().unwrap();
+        let charge = std::mem::take(&mut w.p);
+        run(&mut w, 180);
+        assert!(w.rigid.pose(h).angle.abs() < 0.001);
+
+        w.p = charge;
+        run(&mut w, 240);
+        let loaded = w.rigid.pose(h);
+        if n == 17 {
+            assert!(loaded.spin < -1.);
+        } else {
+            assert!(loaded.angle > 0.08);
+        }
+
+        // Swap the charge to the other side without resetting the mechanism.
+        w.p.clear();
+        if n == 17 {
+            w.fill(188, 12, 114, 32, Water);
+        } else {
+            w.fill(218, 118, 58, 41, Steam);
+        }
+        run(&mut w, 360);
+        let reversed = w.rigid.pose(h);
+        if n == 17 {
+            assert!(reversed.spin > 0.5, "{reversed:?}");
+        } else {
+            assert!(reversed.spin < -0.01, "{reversed:?}");
+        }
+    }
+}
+
+#[test]
+fn mechanisms_only_keep_the_pinned_fragment_on_the_axle() {
+    let mut w = scene(17);
+    w.p.clear();
+    let axle = v(160.5, 106.5);
+    w.cut(axle + V::X * 35., 4., Erase);
+    assert!(w.rigid.parts.len() > 1);
+    run(&mut w, 60);
+    let mut pinned = w.rigid.parts.iter().filter(|(_, p)| p.pivot.is_some());
+    let (&h, part) = pinned.next().unwrap();
+    assert!(pinned.next().is_none());
+    let pose = w.rigid.pose(h);
+    let pivot = pose.pos + pose.rotate(center(part.pivot.unwrap()) - part.origin);
+    assert!(pivot.distance(axle) < 0.1);
+    w.cut(axle, 5., Chisel);
+    assert!(w.rigid.parts.values().all(|p| p.pivot.is_none()));
+}
+#[test]
 fn unsupported_and_wall_slide() {
     let mut w = scene(4);
     for i in 0..4 {
@@ -166,7 +219,7 @@ fn smoke_in_flight() {
     let mut g = Mine::new(37);
     let original = g.origin;
     g.wildlife = Default::default();
-    g.world.rigid = solids::Rigid::new(SIZE, true);
+    g.world.rigid = solids::Rigid::new(SIZE, TERRAIN_OPTIONS.player_half);
     g.world.cells.fill(0);
     g.world.p.clear();
     g.world.rect(80, 18, 35, 3, WOOD);
@@ -207,7 +260,7 @@ fn smoke_in_flight() {
 fn streaming_beam() {
     let mut g = Mine::new(37);
     g.wildlife = Default::default();
-    g.world.rigid = solids::Rigid::new(SIZE, true);
+    g.world.rigid = solids::Rigid::new(SIZE, TERRAIN_OPTIONS.player_half);
     g.world.cells.fill(0);
     g.world.p.clear();
     let (x, y) = cell(g.pos - g.origin);
@@ -414,6 +467,69 @@ fn terrain_cache_survives_edits_and_immediate_backtracking() {
     }
     assert_eq!(g.world.at(edge), WALL);
     assert!(original == g.world.cells);
+}
+#[test]
+fn full_field_kit_and_lab_palette() {
+    use crate::scenes::{BRUSH, FIELD_TOOLS, PAGES};
+    for material in fluid::KINDS {
+        let tool = BRUSH.iter().position(|&t| t == Pour(material)).unwrap();
+        assert!(PAGES.iter().any(|page| page.contains(&tool)));
+        assert!(FIELD_TOOLS.contains(&tool));
+    }
+    let mut tools = FIELD_TOOLS;
+    tools.sort_unstable();
+    assert!(tools.into_iter().eq(0..BRUSH.len()));
+}
+#[test]
+fn wilds_heat_and_field_travel() {
+    for (material, product) in [(Mud, Sand), (Resin, Burning), (Brine, Salt)] {
+        let mut world = scene(4);
+        let mut q = Particle::new(v(30., 40.), material, 0.);
+        q.exposure = 0.81;
+        world.p.push(q);
+        world.advance(None);
+        assert_eq!(world.p[0].kind, product);
+    }
+    let mut g = Mine::new(37);
+    let wall = cell(g.pos - g.origin - V::Y * 5.);
+    g.world.set(wall, WALL);
+    g.world.rebuild();
+    g.travel(regions::Region::Caldera);
+    g.home();
+    assert!(!g.solid(g.pos));
+    assert_eq!(g.world.at(wall), WALL);
+}
+#[test]
+fn region_routes_and_returns() {
+    use crate::regions::{Region::*, REGIONS};
+    for seed in [37, 119] {
+        let mut g = Mine::new(seed);
+        for region in REGIONS {
+            g.travel(region);
+            assert!(!g.blocked && !g.solid(g.pos), "{region:?} seed {seed}");
+            assert_eq!(g.pos, region.site());
+            println!("{region:?} seed {seed}, {} particles", g.world.p.len());
+            if region == Pines {
+                for x in 0..SIZE.0 {
+                    assert_eq!(g.world.at((x, 10)), AIR)
+                }
+            }
+            if matches!(region, Rime | Bloom | Caldera) {
+                for &kind in region.deposits() {
+                    assert!(
+                        g.world.p.iter().any(|q| q.kind == kind),
+                        "{region:?} missing {kind:?}"
+                    );
+                }
+            }
+            for _ in 0..3 {
+                g.advance(Input::default())
+            }
+            assert_eq!(g.health, 100);
+        }
+        g.home();
+        assert_eq!(g.pos, START);
+    }
 }
 #[test]
 fn atomic_capacity_refusal() {

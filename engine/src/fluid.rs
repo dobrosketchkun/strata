@@ -1,3 +1,4 @@
+//! Particle materials, reactions, neighbor search and contact impulses.
 use crate::{cell, v, Cell, V};
 use rapier2d::prelude::RigidBodyHandle;
 use rayon::prelude::*;
@@ -5,7 +6,7 @@ use Kind::*;
 pub const LIMIT: usize = 60000;
 pub const DT: f32 = 1. / 180.;
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Water,
     Sand,
@@ -28,10 +29,16 @@ pub enum Kind {
     Etch,
     Blood,
     Meat,
+    Salt,
+    Brine,
+    Resin,
+    Ash,
+    Mud,
+    Glow,
 }
-pub const KINDS: [Kind; 21] = [
+pub const KINDS: [Kind; 27] = [
     Water, Sand, Oil, Fire, Smoke, Steam, Gas, Lava, Snow, Burning, Ore, Gold, Spore, Frost, Float,
-    Spark, Elixir, Gel, Etch, Blood, Meat,
+    Spark, Elixir, Gel, Etch, Blood, Meat, Salt, Brine, Resin, Ash, Mud, Glow,
 ];
 pub const NAMES: [&str; KINDS.len()] = [
     "Water",
@@ -55,17 +62,23 @@ pub const NAMES: [&str; KINDS.len()] = [
     "Etchant",
     "Blood",
     "Meat",
+    "Salt",
+    "Brine",
+    "Resin",
+    "Ash",
+    "Mud",
+    "Sun dust",
 ];
 pub const COLORS: [u32; KINDS.len()] = [
     0x45bafa, 0xf4c05d, 0xbc94ed, 0xff873c, 0x98a4b7, 0xc5effa, 0x96d562, 0xfa4930, 0xe9f5ff,
     0xffbf38, 0xed789a, 0xffea42, 0xa2dc45, 0x97e5ff, 0xc697ff, 0xff624b, 0xff4db4, 0x24ce85,
-    0xd7f345, 0xc21e39, 0xfa766c,
+    0xd7f345, 0xc21e39, 0xfa766c, 0xfff5dc, 0x64ded0, 0xee9033, 0x90909c, 0x96613e, 0xffdf6b,
 ];
 impl Kind {
     pub fn grain(self) -> bool {
         matches!(
             self,
-            Sand | Snow | Ore | Gold | Spore | Frost | Float | Spark | Meat
+            Sand | Snow | Ore | Gold | Spore | Frost | Float | Spark | Meat | Salt | Ash | Glow
         )
     }
     fn air(self) -> bool {
@@ -81,13 +94,17 @@ impl Kind {
             Lava => 2.1,
             Oil | Burning => 0.68,
             Blood => 1.06,
+            Ash => 0.55,
+            Brine => 1.24,
+            Resin => 0.93,
+            Mud => 1.65,
             Meat => 1.35,
             _ if self.grain() => 2.5,
             _ => 1.,
         }
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Particle {
     pub p: V,
     pub vel: V,
@@ -125,6 +142,9 @@ impl Particle {
             Steam if self.life <= 0. => (Water, 0.),
             Gas if e > 0.14 => (Fire, 1.6 + (i % 9) as f32 * 0.1),
             Water | Blood if e > 0.75 => (Steam, 9. + (i % 7) as f32),
+            Brine if e > 0.8 => (Salt, 0.03),
+            Mud if e > 0.55 => (Sand, 0.03),
+            Resin if e > 0.45 => (Burning, 5. + (i % 23) as f32 * 0.1),
             Meat if e > 1.4 => (Smoke, 16. + (i % 9) as f32),
             Snow if e > 0.24 => (Water, 0.),
             Oil if e > 0.3 => (Burning, 3. + (i % 21) as f32 * 0.1),
@@ -183,19 +203,20 @@ pub struct Solver {
 impl Solver {
     pub fn new(size: Cell, vent: bool) -> Self {
         let (w, h) = (size.0 as usize, size.1 as usize);
-        let stride = w / 2 + 2;
-        let tw = w / 5 + 2;
+        // Round up partial edge buckets before adding the one-bucket search halo.
+        let stride = w.div_ceil(2) + 2;
+        let tw = w.div_ceil(5) + 2;
         Self {
             size: crate::xy(size),
             vent,
             stride,
             tw,
-            head: vec![0; stride * (h / 2 + 2)],
+            head: vec![0; stride * (h.div_ceil(2) + 2)],
             next: vec![],
-            liquid: vec![0; stride * (h / 2 + 2)],
+            liquid: vec![0; stride * (h.div_ceil(2) + 2)],
             density: vec![],
             delta: vec![],
-            tiles: vec![vec![]; tw * (h / 5 + 2)],
+            tiles: vec![vec![]; tw * (h.div_ceil(5) + 2)],
         }
     }
     fn index(&mut self, p: &[Particle]) {
@@ -221,7 +242,7 @@ impl Solver {
     }
     pub fn react(&mut self, p: &mut [Particle], cycle: usize) {
         // Only these combinations have a reaction. A lone pocket of sparkpowder
-        // should not require a neighbor search for every grain in the mine.
+        // should not require a neighbor search for every grain in the world.
         let mut present = 0u32;
         for q in p.iter() {
             present |= 1 << q.kind as u8;
@@ -230,7 +251,10 @@ impl Solver {
         let heated = exists(Fire) || exists(Burning) || exists(Lava);
         let reacts = |kind| match kind {
             Sand => exists(Elixir),
-            Water => exists(Frost) || exists(Spore) || exists(Gel),
+            Water => exists(Frost) || exists(Spore) || exists(Gel) || exists(Salt) || exists(Ash),
+            Snow => exists(Brine),
+            Salt | Ash => exists(Water),
+            Glow => exists(Oil),
             Lava => exists(Frost),
             Frost | Gel | Ore => heated,
             Spore | Float | Etch => exists(Water),
@@ -258,6 +282,12 @@ impl Solver {
             let m = match q.kind {
                 Sand if q.tag == 0 && has(Elixir) => Ore,
                 Ore if hot => Gold,
+                Salt if has(Water) => Brine,
+                Water if has(Salt) => Brine,
+                Snow if has(Brine) => Water,
+                Ash if has(Water) => Mud,
+                Water if has(Ash) => Mud,
+                Glow if has(Oil) => Spark,
                 Water if has(Frost) => Snow,
                 Water if (has(Spore) || has(Gel)) && (i + cycle).is_multiple_of(3) => Gel,
                 Spore if has(Water) => Gel,
@@ -350,6 +380,9 @@ impl Solver {
                             * match m {
                                 Gel => 5.,
                                 Lava => 3.,
+                                Resin => 4.,
+                                Mud => 7.,
+                                Ash => 2.8,
                                 Snow => 2.,
                                 Sand | Blood => 0.75,
                                 Meat => 1.5,
@@ -373,8 +406,8 @@ impl Solver {
                     if o.hot() {
                         heat = heat.max(if o == Lava { 2.5 } else { 1. })
                     }
-                    wet |= matches!(o, Water | Snow | Blood);
-                    fuel |= matches!(o, Oil | Gas);
+                    wet |= matches!(o, Water | Snow | Blood | Brine);
+                    fuel |= matches!(o, Oil | Gas | Resin);
                     if m.air() {
                         acc += n
                             * (2. - r)
@@ -415,7 +448,9 @@ impl Solver {
                     } else {
                         let f = pressure * (rho[i] + rho[j] - 4.85).max(0.);
                         let mu = visc
-                            + if matches!(m, Lava | Gel) || matches!(o, Lava | Gel) {
+                            + if matches!(m, Mud | Resin) || matches!(o, Mud | Resin) {
+                                28.
+                            } else if matches!(m, Lava | Gel) || matches!(o, Lava | Gel) {
                                 18.
                             } else if m == Blood || o == Blood {
                                 6.
@@ -437,8 +472,10 @@ impl Solver {
                     } else {
                         -0.25
                     }
-                } else if matches!(m, Oil | Water | Snow | Gas | Blood | Meat)
-                    || (m == Sand && q.tag == 1)
+                } else if matches!(
+                    m,
+                    Oil | Water | Snow | Gas | Blood | Meat | Brine | Mud | Resin
+                ) || (m == Sand && q.tag == 1)
                 {
                     if heat > 0. {
                         heat

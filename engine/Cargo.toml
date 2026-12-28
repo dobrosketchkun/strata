@@ -1,0 +1,13 @@
+[package]
+name = "strata-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Headless 2D particle and destructible rigid-body simulation"
+
+[dependencies]
+glam = { version = "0.27", features = ["serde"] }
+rapier2d = "0.22"
+rayon = "1.11"
+fastrand = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

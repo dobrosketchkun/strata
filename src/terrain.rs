@@ -12,7 +12,7 @@ pub struct Page {
     pub cells: Vec<u8>,
     pub p: Vec<Particle>,
 }
-fn noise(seed: u32, x: f64, y: f64, sx: f64, sy: f64) -> f64 {
+pub(crate) fn noise(seed: u32, x: f64, y: f64, sx: f64, sy: f64) -> f64 {
     let x = x / sx;
     let y = y / sy;
     let (i, j) = (x.floor() as i64, y.floor() as i64);
@@ -34,11 +34,19 @@ fn caves(seed: u32, x: f64, y: f64) -> (u8, Option<Kind>) {
     let rough = n(4, 3., 3.);
     let (u, v) = (x + 32. * dx + 5. * grain, y + 28. * dy + 4. * grain);
     let edge = grain * 0.08 + rough * 0.04;
-    let f = noise(seed.wrapping_add(5), u, v, 90., 62.);
+    use crate::regions::Region::*;
+    let region = crate::regions::Region::at(y as i32);
+    let (sx, sy) = match region {
+        Rime => (112., 32.),
+        Bloom => (92., 95.),
+        Caldera => (36., 110.),
+        _ => (90., 62.),
+    };
+    let f = noise(seed.wrapping_add(5), u, v, sx, sy);
     let m = noise(seed.wrapping_add(6), u, v, 145., 116.);
     let h = y - 68. - 69. * noise(seed.wrapping_add(7), x, 0., 119., 1.) - 16. * dy;
     let l = x - 179. - 88. * noise(seed.wrapping_add(8), 0., y, 1., 143.) - 21. * dx;
-    if f.abs() < 0.095 + edge
+    if f.abs() < (if region == Bloom { 0.17 } else { 0.095 }) + edge
         || m + f * 0.34 + edge > 0.52
         || ((h + 121.).rem_euclid(242.) - 121.).abs() < 23. + 10. * dx + edge * 48.
         || ((l + 157.).rem_euclid(314.) - 157.).abs() < 18. + 8. * dy + edge * 35.
@@ -46,7 +54,9 @@ fn caves(seed: u32, x: f64, y: f64) -> (u8, Option<Kind>) {
         return (AIR, None);
     }
     if noise(seed.wrapping_add(10), u, v, 44., 16.) + edge > 0.72 {
-        return (AIR, Some(Sand));
+        let deposits = region.deposits();
+        let k = (noise(seed.wrapping_add(41), x, y, 90., 64.) * 3. + 3.) as usize % deposits.len();
+        return (AIR, Some(if region == Sump { Sand } else { deposits[k] }));
     }
     if noise(seed.wrapping_add(9), x + y * 2., y, 17., 14.).abs() < 0.14
         && grain + rough * 0.45 > 0.46
@@ -116,18 +126,68 @@ impl Stamp<'_> {
             self.rect(x, b + 7, 3, 3, LAMP)
         }
     }
-    fn make(&mut self, kind: u8, mut rng: fastrand::Rng) {
+    fn make(&mut self, kind: u8, mut rng: fastrand::Rng, region: regions::Region) {
         if kind != 6 && rng.bool() {
             self.flip = -1
         }
         let radius = rng.i32(41..66);
         let r = radius as f32;
         let material = match kind {
+            _ if region != regions::Region::Sump => *rng.choice(region.deposits().iter()).unwrap(),
             0 => *rng.choice([Lava, Oil, Water].iter()).unwrap(),
             4 => *rng.choice([Water, Water, Oil, Lava].iter()).unwrap(),
             _ => Water,
         };
         let steps = rng.i32(2..6);
+        // Regional landmarks use the same ranked world anchors as the mine.
+        // Build their details in local coordinates so adjacent pages agree.
+        if kind == 1 || kind == 5 {
+            use regions::Region::*;
+            if matches!(region, Rime | Bloom | Caldera) {
+                for x in -radius..=radius {
+                    let rim = (radius * radius - x * x) as f32;
+                    let h = (rim.sqrt() * 0.76) as i32;
+                    let bottom = h / 2 + 8;
+                    self.rect(x, -h, 1, bottom + h, AIR);
+                    self.rect(x, bottom, 1, 6, ROCK);
+                    match region {
+                        Rime => {
+                            let point = (9 - (x.rem_euclid(21) - 10).abs()).max(0);
+                            let length = (point * 3).min(h);
+                            self.rect(x, -h - 4, 1, length + 4, ROCK);
+                            for t in 1..=5 {
+                                self.set(x, bottom - t, AIR, Some(Snow))
+                            }
+                        }
+                        Caldera => {
+                            let lip = (bottom - 8).max(0);
+                            for t in lip..bottom {
+                                self.set(x, t, AIR, Some(Lava))
+                            }
+                            if x.rem_euclid(28) < 11 {
+                                self.rect(x, -h / 3, 1, bottom + h / 3, ROCK)
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if region == Bloom {
+                    for x in [-radius / 2, radius / 2] {
+                        let y = rng.i32(-14..6);
+                        self.rect(x - 2, y, 5, 48 - y, WOOD);
+                        for u in -18i32..=18 {
+                            let height = 10 - u * u / 36;
+                            self.rect(x + u, y - height, 1, height + 1, WOOD);
+                            if u % 7 == 0 {
+                                self.set(x + u, y, LAMP, None)
+                            }
+                            self.set(x + u, y - height - 1, AIR, Some(Spore))
+                        }
+                    }
+                }
+                return;
+            }
+        }
         for i in 0..CW {
             for j in 0..CH {
                 let (a, b) = ((i - self.x) * self.flip, j - self.y);
@@ -222,7 +282,13 @@ impl Stamp<'_> {
                     let a = -steps * 11 + 22 * k;
                     let b = 16 - 36 * k / (steps - 1);
                     self.rect(a, b, 23, 26 - b, ROCK);
-                    self.bin(a + 2, b - 15, 18, 12, if k % 2 == 0 { Spark } else { Oil })
+                    self.bin(
+                        a + 2,
+                        b - 15,
+                        18,
+                        12,
+                        *rng.choice(region.deposits().iter()).unwrap(),
+                    )
                 }
             }
             2 => {
@@ -244,7 +310,7 @@ impl Stamp<'_> {
                     -12,
                     2 * span,
                     rng.i32(16..36),
-                    [Sand, Spark, Water][rng.usize(0..3)],
+                    *rng.choice(region.deposits().iter()).unwrap(),
                 )
             }
             4 => {
@@ -307,7 +373,7 @@ pub fn generate(seed: u32, (cx, cy): Cell) -> Page {
             terrain: &mut cells,
             fill: &mut fill,
         }
-        .make(kind, random(seed, x, y))
+        .make(kind, random(seed, x, y), regions::Region::at(y))
     };
     for i in (x0 - 72).div_euclid(144)..=(x0 + CW + 72).div_euclid(144) {
         for j in (y0 - 67).div_euclid(114)..=(y0 + CH + 67).div_euclid(114) {
@@ -345,6 +411,7 @@ pub fn generate(seed: u32, (cx, cy): Cell) -> Page {
             }
         }
     }
+    regions::landscape(seed, (x0, y0), &mut cells, &mut fill);
     let mut rng = random(seed, cx, cy);
     let mut p = vec![];
     for (k, m) in fill.into_iter().enumerate() {

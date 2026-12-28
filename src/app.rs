@@ -1,5 +1,4 @@
 use crate::{
-    fluid::COLORS,
     mine::{Input, Mine, Zoom, DISPLAY, START, VIEW},
     scenes::*,
     view::{color, mine_frame, Canvas},
@@ -7,97 +6,9 @@ use crate::{
     *,
 };
 use macroquad::prelude::*;
-const LIGHT: u32 = 0xe4edf9;
-const DIM: u32 = 0x99aec4;
-const TEAL: u32 = 0x61e7cf;
-const DARK: u32 = 0x0d141e;
-const PANEL: u32 = 0x192536;
-fn panel(r: Rect, c: u32) {
-    draw_rectangle(r.x, r.y, r.w, r.h, color(c))
-}
-thread_local! {
-    static FACE: Option<Font> = ["C:/Windows/Fonts/segoeui.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/System/Library/Fonts/Supplemental/Arial.ttf"]
-        .into_iter().find_map(|path|std::fs::read(path).ok().and_then(|data|load_ttf_font_from_bytes(&data).ok()));
-}
-fn text(s: &str, x: f32, y: f32, size: u16, c: u32) {
-    FACE.with(|face| {
-        draw_text_ex(
-            s,
-            x,
-            y + size as f32 * 0.81,
-            TextParams {
-                font: face.as_ref(),
-                font_size: size,
-                color: color(c),
-                ..Default::default()
-            },
-        )
-    });
-}
-fn fit(s: &str, r: Rect, size: u16, c: u32) {
-    let mut size = size;
-    while size > 11
-        && FACE
-            .with(|face| measure_text(s, face.as_ref(), size, 1.))
-            .width
-            > r.w - 5.
-    {
-        size -= 1
-    }
-    let dim = FACE.with(|face| measure_text(s, face.as_ref(), size, 1.));
-    text(
-        s,
-        r.x + (r.w - dim.width) * 0.5,
-        r.y + (r.h - size as f32) * 0.5,
-        size,
-        c,
-    )
-}
-fn button(r: Rect, s: &str, on: bool, mouse: V) -> bool {
-    let hot = r.contains(mouse);
-    panel(
-        r,
-        if on {
-            0x21544e
-        } else if hot {
-            0x354b61
-        } else {
-            0x223346
-        },
-    );
-    fit(s, r, 18, if on { TEAL } else { LIGHT });
-    hot && is_mouse_button_pressed(MouseButton::Left)
-}
-fn slider(x: f32, y: f32, w: f32, value: &mut f32, range: (f32, f32), m: V) {
-    if is_mouse_button_down(MouseButton::Left)
-        && Rect::new(x - 5., y - 10., w + 10., 20.).contains(m)
-    {
-        *value = range.0 + ((m.x - x) / w).clamp(0., 1.) * (range.1 - range.0)
-    }
-    let pos = x + w * (*value - range.0) / (range.1 - range.0);
-    draw_line(x, y, x + w, y, 3., color(0x374962));
-    draw_line(x, y, pos, y, 3., color(TEAL));
-    draw_circle(pos, y, 5., color(TEAL))
-}
-fn ui(size: V) -> V {
-    clear_background(color(DARK));
-    let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., size.x, size.y));
-    let actual = v(screen_width(), screen_height());
-    let scale = (actual / size).min_element();
-    camera.zoom = V::splat(2. * scale) / actual;
-    set_camera(&camera);
-    let p: V = mouse_position().into();
-    (p - actual * 0.5) / scale + size * 0.5
-}
-fn palette(i: usize) -> u32 {
-    match BRUSH[i] {
-        Tool::Pour(k) => COLORS[k as usize],
-        Tool::Paint(ROCK) => 0x8493a9,
-        Tool::Paint(WOOD) => 0xd28c56,
-        Tool::Paint(WALL) => 0x67c6ca,
-        _ => 0xffce95,
-    }
-}
+mod editor;
+mod ui;
+use ui::*;
 pub fn arg(key: &str) -> bool {
     std::env::args().any(|s| s == key)
 }
@@ -132,16 +43,22 @@ pub fn config(title: &str, w: i32, h: i32) -> Conf {
     }
 }
 pub async fn sandbox() {
-    let mut n = number("--scene", 1).clamp(1, 13) as usize;
+    let mut n = number("--scene", 1).clamp(1, EXPERIMENTS.len() as i64) as usize;
     let mut w = scene(n);
     let mut canvas = Canvas::new(w.size);
     let texture = canvas.texture();
     let mut clock = Clock::default();
     let mut paused = arg("--paused");
+    let mut editor = editor::Editor::default();
+    if arg("--editor") {
+        editor.toggle();
+        paused = true
+    }
     let mut radius = 9f32;
-    let mut page = usize::from((14..23).contains(&EXPERIMENTS[n - 1].1));
+    let mut page = tool_page(EXPERIMENTS[n - 1].1);
     let mut selected = EXPERIMENTS[n - 1].1;
-    let mut scroll = (n - 1).min(8);
+    let max_scroll = EXPERIMENTS.len() - 5;
+    let mut scroll = (n - 1).min(max_scroll);
     let mut wall = None;
     let mut was_wood = false;
     let mut last = None;
@@ -157,95 +74,191 @@ pub async fn sandbox() {
         let left = is_mouse_button_down(MouseButton::Left);
         let right = is_mouse_button_down(MouseButton::Right);
         let wheel = mouse_wheel().1.signum() * if mouse_wheel().1 == 0. { 0. } else { 1. };
-        text("STRATA", 20., 15., 34, TEAL);
+
+        logo(20., 21.);
+        text("STRATA", 68., 18., 30, LIGHT);
+        panel(Rect::new(190., 19., 1., 32.), LINE);
+        text("MATTER LAB", 210., 12., 14, DIM);
         text(
-            &format!("Matter sandbox   /   {}", EXPERIMENTS[n - 1].0),
-            164.,
-            25.,
-            19,
+            if editor.open {
+                "Workshop"
+            } else if editor.testing() {
+                "Playtest"
+            } else {
+                EXPERIMENTS[n - 1].0
+            },
+            210.,
+            31.,
+            23,
             LIGHT,
         );
-        fit(
-            &format!(
-                "Rust   /   {} particles    {} bodies    {} fps",
-                w.p.len(),
-                w.rigid.parts.len(),
-                get_fps()
-            ),
-            Rect::new(547., 12., 433., 40.),
-            18,
-            DIM,
+        if button(
+            Rect::new(414., 18., 126., 34.),
+            if editor.open {
+                "Close editor"
+            } else if editor.testing() {
+                "Back to edit"
+            } else {
+                "Editor"
+            },
+            editor.open,
+            m,
+        ) {
+            editor.return_to_edit(&mut w);
+            paused = true;
+            wall = None;
+            last = None;
+        }
+        for (x, title, count) in [
+            (570., "PARTICLES", w.p.len()),
+            (691., "BODIES", w.rigid.parts.len()),
+            (784., "FPS", get_fps() as usize),
+        ] {
+            text(title, x, 14., 13, DIM);
+            text(&count.to_string(), x, 32., 20, LIGHT)
+        }
+        let (state, ink) = if paused {
+            ("PAUSED", AMBER)
+        } else {
+            ("RUNNING", TEAL)
+        };
+        panel(Rect::new(866., 18., 114., 34.), PANEL);
+        panel(Rect::new(879., 32., 7., 7.), ink);
+        text(state, 896., 26., 15, ink);
+        frame(Rect::new(18., 74., 964., 544.));
+        frame(Rect::new(996., 16., 250., 301.));
+        text("Experiments", 1012., 30., 23, LIGHT);
+        text(
+            &format!("{:02} / {}", n, EXPERIMENTS.len()),
+            1167.,
+            35.,
+            16,
+            TEAL,
         );
-        panel(Rect::new(996., 16., 258., 743.), PANEL);
-        text("EXPERIMENTS", 1014., 33., 21, TEAL);
-        text(&format!("{:02}   /   13", n), 1014., 80., 20, DIM);
-        if button(Rect::new(1162., 74., 36., 35.), "Up", false, m) {
+        text("Browse scenes", 1013., 80., 16, DIM);
+        if arrow(Rect::new(1151., 71., 36., 34.), false, m) {
             scroll = scroll.saturating_sub(1)
         }
-        if button(Rect::new(1203., 74., 38., 35.), "Dn", false, m) {
-            scroll = (scroll + 1).min(8)
+        if arrow(Rect::new(1194., 71., 36., 34.), true, m) {
+            scroll = (scroll + 1).min(max_scroll)
         }
         if Rect::new(1005., 68., 245., 249.).contains(m) {
-            scroll = (scroll as i32 - wheel as i32).clamp(0, 8) as usize
+            scroll = (scroll as i32 - wheel as i32).clamp(0, max_scroll as i32) as usize
         }
-        let bar = Rect::new(1233., 123., 10., 182.);
+        let bar = Rect::new(1227., 123., 6., 182.);
         if left && bar.contains(m) {
-            scroll = (((m.y - 123.) / 182. * 13. - 2.5).round() as i32).clamp(0, 8) as usize
+            scroll = (((m.y - 123.) / 182. * EXPERIMENTS.len() as f32 - 2.5).round() as i32)
+                .clamp(0, max_scroll as i32) as usize
         }
         panel(bar, 0x263950);
+        let row = bar.h / EXPERIMENTS.len() as f32;
         panel(
-            Rect::new(bar.x, bar.y + scroll as f32 * 14., 10., 70.),
+            Rect::new(bar.x, bar.y + scroll as f32 * row, 6., 5. * row),
             TEAL,
         );
         for i in 0..5 {
             let k = i + scroll;
-            if button(
-                Rect::new(1013., 121. + i as f32 * 38., 211., 34.),
-                &format!("{:02}   {}", k + 1, EXPERIMENTS[k].0),
-                k + 1 == n,
-                m,
-            ) {
+
+            let r = Rect::new(1010., 119. + i as f32 * 38., 208., 34.);
+            let active = k + 1 == n;
+            let picked = face(r, active, m);
+            text(
+                &format!("{:02}", k + 1),
+                1021.,
+                r.y + 9.,
+                15,
+                if active { TEAL } else { DIM },
+            );
+            text(
+                EXPERIMENTS[k].0,
+                1056.,
+                r.y + 7.,
+                17,
+                if active { TEAL } else { LIGHT },
+            );
+            if picked {
+                editor.reset();
                 n = k + 1;
                 w = scene(n);
                 selected = EXPERIMENTS[k].1;
-                page = usize::from((14..23).contains(&selected));
+                page = tool_page(selected);
                 clock = Clock::default();
                 wall = None
             }
         }
-        text("PHYSICS", 1014., 333., 20, TEAL);
-        for (i, &(name, min, max)) in PARAMS.iter().enumerate() {
-            let y = 368. + i as f32 * 48.;
-            text(name, 1014., y, 18, LIGHT);
-            text(&format!("{:.2}", w.params[i]), 1167., y, 17, DIM);
-            slider(1017., y + 29., 220., &mut w.params[i], (min, max), m)
+
+        if editor.open {
+            editor.panel(&mut w, m)
+        } else {
+            frame(Rect::new(996., 327., 250., 378.));
+            text("Physics", 1013., 341., 22, LIGHT);
+            panel(Rect::new(1013., 648., 215., 1.), LINE);
+            for (i, &(name, min, max)) in PARAMS.iter().enumerate() {
+                let y = 378. + i as f32 * 45.;
+                text(name, 1014., y, 18, LIGHT);
+                fit(
+                    &format!("{:.2}", w.params[i]),
+                    Rect::new(1157., y, 76., 20.),
+                    16,
+                    TEAL,
+                );
+                slider(1017., y + 28., 209., &mut w.params[i], (min, max), m)
+            }
         }
-        if area.contains(m) {
+        if area.contains(m) && editor.painting() {
             radius = (radius + wheel).clamp(1., 26.)
         }
-        slider(1124., 686., 114., &mut radius, (1., 26.), m);
-        radius = radius.round();
-        text(&format!("Brush  {}", radius), 1014., 675., 18, LIGHT);
+        if !editor.open {
+            slider(1124., 676., 102., &mut radius, (1., 26.), m);
+            radius = radius.round();
+            text(&format!("Brush  {}", radius), 1014., 666., 18, LIGHT);
+        }
         if button(
-            Rect::new(1012., 712., 75., 36.),
-            if paused { "Play" } else { "Pause" },
+            Rect::new(996., 716., 82., 42.),
+            if editor.open {
+                "Test"
+            } else if paused {
+                "Play"
+            } else {
+                "Pause"
+            },
             paused,
             m,
         ) {
-            paused = !paused
+            if editor.open {
+                editor.playtest(&mut w);
+                paused = editor.open;
+            } else {
+                paused = !paused
+            }
         }
-        let step = button(Rect::new(1093., 712., 68., 36.), "Step", false, m);
+        let step = button(Rect::new(1085., 716., 73., 42.), "Step", false, m);
         if step {
+            if editor.open {
+                editor.remember(&w);
+                editor.brush()
+            }
             paused = true
         }
-        if button(Rect::new(1167., 712., 74., 36.), "Reset", false, m) {
-            w = scene(n);
-            clock = Clock::default();
-            wall = None
+        if button(
+            Rect::new(1165., 716., 81., 42.),
+            if editor.testing() { "Stop" } else { "Reset" },
+            false,
+            m,
+        ) {
+            if editor.testing() {
+                editor.return_to_edit(&mut w);
+                paused = true;
+            } else {
+                editor.reset();
+                w = scene(n);
+                clock = Clock::default();
+                wall = None
+            }
         }
-        for (i, s) in ["Matter", "Alchemy"].iter().enumerate() {
+        for (i, s) in ["Matter", "Alchemy", "Wilds"].iter().enumerate() {
             if button(
-                Rect::new(20., 630. + 41. * i as f32, 114., 36.),
+                Rect::new(20., 628. + 28. * i as f32, 114., 26.),
                 s,
                 i == page,
                 m,
@@ -265,21 +278,42 @@ pub async fn sandbox() {
             } else {
                 Rect::new(870., 628. + (i - 12) as f32 * 28., 110., 26.)
             };
-            if button(r, TOOLS[k], selected == k, m) {
+            if tool_button(r, k, selected == k, m) {
+                if editor.open {
+                    editor.brush()
+                }
                 selected = k
             }
-            panel(Rect::new(r.x, r.y, 4., r.h), palette(k));
             if r.contains(m) {
                 hint = HINTS[k]
             }
         }
-        text(hint, 20., 728., 18, DIM);
+
+        if editor.open {
+            editor.input(&mut w, pointer)
+        }
+        frame(Rect::new(20., 720., 960., 38.));
         if w.overflow {
-            text("Particle limit reached", 755., 728., 18, 0xff9755)
+            text("Particle limit reached", 34., 729., 17, AMBER);
+        } else {
+            stamp(34., 732., [8, 0, 8, 8, 8, 8, 8], AMBER);
+            if editor.open && !Rect::new(20., 625., 960., 90.).contains(m) {
+                let message = if editor.painting() {
+                    format!("Brush {radius}    {}", editor.hint())
+                } else {
+                    editor.hint()
+                };
+                fit(&message, Rect::new(54., 722., 745., 34.), 16, LIGHT);
+            } else {
+                text(hint, 60., 729., 16, LIGHT);
+            }
         }
         blast_wait -= dt;
         let active = if right { 8 } else { selected };
-        let drawing = area.contains(m) && (left || right);
+        let drawing = area.contains(m) && (left || right) && editor.painting();
+        if editor.open && drawing && last.is_none() {
+            editor.remember(&w)
+        }
         if was_wood && (!drawing || active != 5) {
             w.release();
             w.rebuild()
@@ -339,8 +373,18 @@ pub async fn sandbox() {
                 Color::new(0.4, 0.9, 0.9, 0.54),
             )
         }
+        if editor.open {
+            editor.draw(&w, pointer, v(area.x, area.y))
+        }
         if area.contains(m) {
-            draw_circle_lines(m.x, m.y, radius * 3., 1.5, color(palette(active)))
+            let (name, ink) = canvas.inspect(cell(pointer.clamp(V::ZERO, xy(w.size) - V::ONE)));
+            panel(Rect::new(806., 724., 168., 30.), PANEL);
+            panel(Rect::new(813., 732., 14., 14.), ink);
+            draw_rectangle_lines(813., 732., 14., 14., 2., color(DIM));
+            fit(name, Rect::new(832., 724., 140., 30.), 16, AMBER);
+            if editor.painting() {
+                draw_circle_lines(m.x, m.y, radius * 3., 1.5, color(palette(active)))
+            }
         }
         frames += 1;
         if is_key_pressed(KeyCode::Escape) {
@@ -354,6 +398,83 @@ pub async fn sandbox() {
         next_frame().await;
     }
 }
+fn field_kit(g: &mut Mine, mouse: V, tool: &mut usize) -> bool {
+    use crate::regions::{Region, REGIONS};
+    draw_rectangle(0., 0., 1152., 648., color(0x060e19).with_alpha(0.74));
+
+    frame(Rect::new(106., 46., 940., 556.));
+    logo(132., 65.);
+    text("Field kit", 184., 63., 27, LIGHT);
+    text(
+        "Travel restores health and preserves your changes.",
+        310.,
+        70.,
+        17,
+        DIM,
+    );
+    if button(Rect::new(932., 63., 88., 32.), "Close", false, mouse) {
+        return true;
+    }
+
+    let current = Region::at(g.pos.y as i32);
+    let mut guide = current.guide();
+    for (i, region) in REGIONS.into_iter().enumerate() {
+        let x = 132. + i as f32 * 179.;
+        let r = Rect::new(x, 115., 171., 56.);
+        let ink = [0xaed681, AMBER, 0x8adbff, 0xe89ef6, 0xff8357][i];
+        let icon = [
+            [8, 28, 62, 28, 62, 127, 8],
+            [127, 99, 85, 73, 65, 65, 65],
+            [8, 42, 28, 127, 28, 42, 8],
+            [28, 54, 119, 127, 8, 8, 28],
+            [4, 12, 26, 58, 119, 119, 42],
+        ][i];
+        if face(r, region == current, mouse) {
+            g.travel(region);
+            return true;
+        }
+        stamp(x + 13., 136., icon, ink);
+        fit(region.name(), Rect::new(x + 30., 115., 137., 56.), 18, ink);
+        if r.contains(mouse) {
+            guide = region.guide()
+        }
+    }
+    text(guide, 132., 181., 16, DIM);
+    panel(Rect::new(132., 209., 888., 1.), LINE);
+    text("Materials and tools", 132., 219., 20, LIGHT);
+    text(
+        "Select a tool, then hold left click in the world.",
+        333.,
+        222.,
+        16,
+        DIM,
+    );
+    let mut hovered = *tool;
+    for (n, k) in FIELD_TOOLS.into_iter().enumerate() {
+        let r = Rect::new(
+            132. + (n % 6) as f32 * 149.,
+            255. + (n / 6) as f32 * 48.,
+            141.,
+            41.,
+        );
+        if tool_button(r, k, *tool == k, mouse) {
+            *tool = k;
+            return true;
+        }
+
+        if r.contains(mouse) {
+            hovered = k
+        }
+    }
+    let hint = match hovered {
+        23 => "Paint a permanent barrier. Only Erase can remove it.",
+        8 => "Chip stone or split timber with the left button.",
+        _ => HINTS[hovered],
+    };
+    fit(hint, Rect::new(125., 548., 900., 34.), 18, LIGHT);
+    false
+}
+
 pub async fn expedition(seed: u32) {
     let mut frames = 0;
     let mut g = Mine::new(seed);
@@ -367,12 +488,41 @@ pub async fn expedition(seed: u32) {
     let mut kick_mode = false;
     let mut kick = None;
     let mut attacking = false;
+    let mut kit = arg("--kit");
+    let mut tool = 6usize;
+    let mut paint_at = 0;
+    let mut timber_stroke = false;
+    let mut field = editor::Field::default();
+    if arg("--prefabs") {
+        field.start(&mut g, &mut canvas, &mut texture);
+    }
     let mut target = START + v(40., 0.);
     loop {
         let m = ui(v(1152., 716.));
-        let inside = point_in(m, display);
+        if field.open {
+            mine_frame(&g, &mut canvas, &bg, target);
+            canvas.draw(&texture, V::ZERO, display);
+            field.ui(&mut g, m);
+            frames += 1;
+            if frames == 32 && arg("--capture") {
+                std::fs::create_dir_all("target/previews").unwrap();
+                get_screen_data().export_png("target/previews/expedition-ui.png");
+                break;
+            }
+            next_frame().await;
+            continue;
+        }
+        let inside = point_in(m, display) && !kit;
         let click = is_mouse_button_pressed(MouseButton::Left);
         let down = g.health == 0;
+        panel(Rect::new(0., 648., 1152., 68.), PANEL);
+        panel(Rect::new(0., 648., 1152., 2.), LINE);
+        if button(Rect::new(12., 655., 123., 29.), "Field kit", kit, m) && !down {
+            kit = !kit;
+            attacking = false;
+            queued = None;
+            kick = None;
+        }
         let mut wheel = if inside { mouse_wheel().1 } else { 0. };
         if button(Rect::new(595., 683., 34., 29.), "-", false, m) {
             wheel = -1.;
@@ -401,6 +551,11 @@ pub async fn expedition(seed: u32) {
             attacking = inside && !down && !paused;
         }
         attacking &= is_mouse_button_down(MouseButton::Left) && !down && !paused;
+        if timber_stroke && !(attacking && inside) {
+            g.world.release();
+            g.world.rebuild();
+            timber_stroke = false;
+        }
         if inside && !down {
             target = g.viewport() + g.zoom.pixel(m);
             if !paused
@@ -413,8 +568,14 @@ pub async fn expedition(seed: u32) {
                 queued = Some(target)
             }
         }
-        if button(Rect::new(737., 662., 94., 39.), "Kick", kick_mode, m) {
-            kick_mode = !kick_mode;
+        if button(
+            Rect::new(737., 662., 94., 39.),
+            if tool != 6 { "Blast" } else { "Kick" },
+            kick_mode,
+            m,
+        ) {
+            kick_mode = tool == 6 && !kick_mode;
+            tool = 6;
             kick = None;
             queued = None;
         }
@@ -454,7 +615,22 @@ pub async fn expedition(seed: u32) {
             kick = None;
         }
         let key = is_key_down;
-        for _ in 0..clock.due(get_frame_time() as f64, paused, false) {
+        for _ in 0..clock.due(get_frame_time() as f64, paused || kit, false) {
+            let mut aim = queued
+                .take()
+                .or_else(|| (!kick_mode && inside && attacking).then_some(target));
+            if tool != 6 {
+                if let Some(point) = aim.take() {
+                    if g.world.tick >= paint_at && !down {
+                        let near = (point - g.pos + v(0., 5.)).abs().cmple(v(9., 12.)).all();
+                        if !near || !matches!(BRUSH[tool], Tool::Paint(_)) {
+                            g.world.paint(point - g.origin, 5., BRUSH[tool]);
+                            timber_stroke = BRUSH[tool] == Tool::Paint(WOOD);
+                        }
+                        paint_at = g.world.tick + 3;
+                    }
+                }
+            }
             g.advance(Input {
                 axis: ((key(KeyCode::D) || key(KeyCode::Right)) as i32
                     - (key(KeyCode::A) || key(KeyCode::Left)) as i32) as f32,
@@ -468,9 +644,7 @@ pub async fn expedition(seed: u32) {
                             || kick_mode && attacking))
                         .then_some(target)
                 }),
-                aim: queued
-                    .take()
-                    .or_else(|| (!kick_mode && inside && attacking).then_some(target)),
+                aim,
             })
         }
         mine_frame(&g, &mut canvas, &bg, target);
@@ -487,38 +661,69 @@ pub async fn expedition(seed: u32) {
                 g.home()
             }
         }
-        text("THE SUMP", 16., 658., 23, 0xffcd7e);
-        panel(Rect::new(146., 667., 106., 9.), 0x452533);
-        panel(
-            Rect::new(146., 667., 1.06 * g.health as f32, 9.),
-            if g.health > 30 { 0xe74b5e } else { 0xff9b3c },
+        if kit && field_kit(&mut g, m, &mut tool) {
+            kit = false;
+            kick_mode = false;
+            paint_at = 0;
+            queued = None;
+            attacking = false;
+        }
+        if kit
+            && button(
+                Rect::new(579., 495., 439., 41.),
+                "Prefabs   /   Place a workshop design",
+                false,
+                m,
+            )
+        {
+            kit = false;
+            field.start(&mut g, &mut canvas, &mut texture);
+            attacking = false;
+            kick = None;
+            queued = None;
+        }
+        fit(
+            regions::Region::at(g.pos.y as i32).name(),
+            Rect::new(10., 685., 128., 26.),
+            17,
+            0xffcd7e,
         );
+
+        stamp(150., 663., [0, 54, 127, 127, 62, 28, 8], 0xff6974);
+        panel(Rect::new(172., 666., 90., 9.), 0x422833);
+        panel(
+            Rect::new(172., 666., 0.9 * g.health as f32, 9.),
+            if g.health > 30 { 0xef606b } else { 0xff9b3c },
+        );
+        for i in 1..10 {
+            panel(Rect::new(172. + i as f32 * 9., 666., 1., 9.), PANEL)
+        }
         let pos = g.pos - START;
+        text(&g.health.to_string(), 270., 660., 16, LIGHT);
         text(
-            &format!(
-                "{} HP    X {:.0}   Y {:.0}    {} fps",
-                g.health,
-                pos.x,
-                pos.y,
-                get_fps()
-            ),
-            262.,
-            661.,
+            &format!("X {:.0}    Y {:.0}", pos.x, pos.y),
+            315.,
+            660.,
             16,
             DIM,
         );
-        text(
-            if paused {
+        text(&format!("{} fps", get_fps()), 460., 660., 16, DIM);
+        let brush_hint = format!("Left  {}     Field kit  Change tool or travel", TOOLS[tool]);
+        fit(
+            if kit {
+                "Field kit open"
+            } else if paused {
                 "Paused"
             } else if g.blocked || g.world.overflow {
                 "Simulation capacity reached"
             } else if kick_mode {
                 "Left  Kick nearby object or enemy     Click Kick to switch back to Blast"
+            } else if tool != 6 {
+                &brush_hint
             } else {
-                "A/D  Walk     W/S  Rise / descend     Right  Fly     Left  Blast     Wheel  Zoom"
+                "Walk A/D     Rise W/S     Right Fly     Left Blast     Wheel Zoom"
             },
-            16.,
-            686.,
+            Rect::new(143., 683., 445., 29.),
             17,
             LIGHT,
         );
@@ -527,15 +732,27 @@ pub async fn expedition(seed: u32) {
             let (name, c) = canvas.inspect(cell(g.zoom.pixel(m)));
             panel(Rect::new(532., 663., 14., 14.), c);
             draw_rectangle_lines(532., 663., 14., 14., 1., color(DIM));
-            text(name, 556., 660., 18, 0xffda99);
+            fit(name, Rect::new(551., 656., 172., 27.), 17, AMBER);
             for d in [V::X, -V::X, V::Y, -V::Y] {
                 let p = m + d * 4.;
                 let q = m + d * 10.;
                 draw_line(p.x, p.y, q.x, q.y, 2., color(0xfff8ce))
             }
         }
+        if !inside {
+            fit(
+                if kick_mode { "Kick" } else { TOOLS[tool] },
+                Rect::new(532., 656., 191., 27.),
+                17,
+                TEAL,
+            );
+        }
         if is_key_pressed(KeyCode::Escape) {
-            break;
+            if kit {
+                kit = false
+            } else {
+                break;
+            }
         }
         frames += 1;
         if frames == 32 && arg("--capture") {
@@ -553,6 +770,15 @@ pub fn snapshot(mine: bool, seed: u32) {
         let mut g = Mine::new(seed);
         let bg = Canvas::background(seed);
         let mut c = Canvas::new(VIEW);
+        for region in regions::REGIONS {
+            g.travel(region);
+            for _ in 0..12 {
+                g.advance(Input::default())
+            }
+            mine_frame(&g, &mut c, &bg, g.pos + V::X * 40.);
+            c.export(dir.join(format!("region-{region:?}.png")).to_str().unwrap())
+        }
+        let mut g = Mine::new(seed);
         let aim = v(210., 78.);
         for i in 1..=145 {
             g.advance(Input {
@@ -565,7 +791,7 @@ pub fn snapshot(mine: bool, seed: u32) {
             }
         }
     } else {
-        let mut w = scene(number("--scene", 1).clamp(1, 13) as usize);
+        let mut w = scene(number("--scene", 1).clamp(1, EXPERIMENTS.len() as i64) as usize);
         let mut c = Canvas::new(w.size);
         checks::run(&mut w, 100);
         c.render(&w, (0, 0), (0, 0), None);

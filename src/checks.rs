@@ -16,7 +16,7 @@ pub fn run(w: &mut World, n: usize) {
     }
 }
 pub fn scenes() {
-    for n in 1..=13 {
+    for n in 1..=scenes::EXPERIMENTS.len() {
         let mut w = scene(n);
         let original = w.cells.clone();
         match n {
@@ -216,6 +216,10 @@ fn chemical_pairs() {
         (Lava, Frost, Sand),
         (Etch, Water, Water),
         (Spark, Water, Sand),
+        (Salt, Water, Brine),
+        (Snow, Brine, Water),
+        (Ash, Water, Mud),
+        (Glow, Oil, Spark),
     ]
     .into_iter()
     .enumerate()

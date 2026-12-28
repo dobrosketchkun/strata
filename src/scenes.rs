@@ -7,7 +7,7 @@ use crate::{
     },
     *,
 };
-pub const HINTS: [&str; 24] = [
+pub const HINTS: [&str; BRUSH.len()] = [
     "Quenches flames and cools lava. Sustained heat makes steam.",
     "Shift the wind or raise cohesion to change how grains pile up.",
     "Hold fire against the surface. Ignited oil feeds flames for several seconds.",
@@ -32,8 +32,17 @@ pub const HINTS: [&str; 24] = [
     "Spreads in water. Heat releases flammable gas.",
     "Eats through wood and stone on contact. Water neutralizes it.",
     "Drag a straight horizontal or vertical wall. Only Erase can remove it.",
+    "Thicker than water. Blood can quench fire and boil into steam.",
+    "Clumps on impact. Heat the pieces until they char and smoke.",
+    "Spreads fire and smoke. Water can put it out.",
+    "Dissolves into brine on contact with water.",
+    "Melts snow. Strong heat leaves salt behind.",
+    "Slow amber sap. Heat it to make long-burning fuel.",
+    "Mix with water to make heavy mud.",
+    "Sluggish sediment. Heat it to dry it into sand.",
+    "Lights dark caves. Contact with oil makes sparkpowder.",
 ];
-pub const TOOLS: [&str; 24] = [
+pub const TOOLS: [&str; BRUSH.len()] = [
     "Water",
     "Sand",
     "Oil",
@@ -58,12 +67,29 @@ pub const TOOLS: [&str; 24] = [
     "Gel",
     "Etchant",
     "Inert wall",
+    "Blood",
+    "Meat",
+    "Burning oil",
+    "Salt",
+    "Brine",
+    "Resin",
+    "Ash",
+    "Mud",
+    "Sun dust",
 ];
-pub const PAGES: [[usize; 12]; 2] = [
+pub const PAGES: [[usize; 12]; 3] = [
     [0, 1, 2, 3, 4, 5, 13, 12, 11, 10, 9, 23],
     [20, 14, 15, 16, 21, 22, 17, 18, 19, 0, 3, 23],
+    [27, 28, 29, 30, 31, 32, 24, 25, 26, 0, 2, 3],
 ];
-pub const EXPERIMENTS: [(&str, usize, &str); 13] = [
+pub const FIELD_TOOLS: [usize; BRUSH.len()] = [
+    0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 26, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27,
+    28, 29, 30, 31, 32, 6, 8, 7,
+];
+pub fn tool_page(k: usize) -> usize {
+    PAGES.iter().position(|p| p.contains(&k)).unwrap_or(0)
+}
+pub const EXPERIMENTS: [(&str, usize, &str); 18] = [
     (
         "Breakwater",
         6,
@@ -129,6 +155,31 @@ pub const EXPERIMENTS: [(&str, usize, &str); 13] = [
         1,
         "Stone walls are 2 px on the left and 8 px on the right. Add sand after the water settles.",
     ),
+    (
+        "Salt works",
+        27,
+        "Salt the left tank. Try brine on the snow, then boil off the brine with lava.",
+    ),
+    (
+        "Ash delta",
+        30,
+        "Pour ash into the water, then heat the mud. Compare the resin on the right.",
+    ),
+    (
+        "Solar flare",
+        32,
+        "Drop sun dust onto oil, then touch the resulting powder with fire.",
+    ),
+    (
+        "Waterwheel",
+        0,
+        "Refill the left flume or pour water into the right one to reverse the wheel.",
+    ),
+    (
+        "Steam balance",
+        10,
+        "Steam lifts the left bell. Add steam under the right bell to tip the beam back.",
+    ),
 ];
 pub const PARAMS: [(&str, f32, f32); 6] = [
     ("Gravity", 0., 200.),
@@ -138,7 +189,7 @@ pub const PARAMS: [(&str, f32, f32); 6] = [
     ("Cohesion", 0., 180.),
     ("Wind", -120., 120.),
 ];
-pub const BRUSH: [Tool; 24] = [
+pub const BRUSH: [Tool; 33] = [
     Pour(Water),
     Pour(Sand),
     Pour(Oil),
@@ -163,9 +214,122 @@ pub const BRUSH: [Tool; 24] = [
     Pour(Gel),
     Pour(Etch),
     Paint(WALL),
+    Pour(Blood),
+    Pour(Meat),
+    Pour(Burning),
+    Pour(Salt),
+    Pour(Brine),
+    Pour(Resin),
+    Pour(Ash),
+    Pour(Mud),
+    Pour(Glow),
 ];
+fn mount(w: &mut World, axle: Cell, shape: impl Fn(i32, i32) -> bool) {
+    let mut cells = solids::Cells::new();
+    for y in 0..w.size.1 {
+        for x in 0..w.size.0 {
+            if shape(x - axle.0, y - axle.1) {
+                cells.insert((x, y));
+            }
+        }
+    }
+    let mut piece = Piece::new(cells, false);
+    piece.pivot = Some(axle);
+    let pos = piece.origin;
+    w.rigid.insert(
+        piece,
+        solids::Pose {
+            pos,
+            ..Default::default()
+        },
+    );
+}
+
+fn waterwheel(w: &mut World) {
+    // Two head tanks with opposite outlets above the paddle tips.
+    for (x, outlet, legs) in [(12, 120, [25, 100]), (181, 189, [214, 289])] {
+        w.rect(x, 6, 5, 42, WOOD);
+        w.rect(x + 123, 6, 5, 42, WOOD);
+        w.rect(x, 46, outlet - x, 5, WOOD);
+        w.rect(outlet + 12, 46, x + 128 - outlet - 12, 5, WOOD);
+        for edge in [outlet - 3, outlet + 12] {
+            w.rect(edge, 50, 3, 9, ROCK);
+        }
+        for (leg, direction) in [(legs[0], 1), (legs[1], -1)] {
+            w.rect(leg - 5, 51, 17, 6, WOOD);
+            w.rect(leg, 57, 7, 82, WOOD);
+            for i in 0..24 {
+                w.rect(leg + direction * i, 74 - i, 6, 1, WOOD);
+            }
+            w.rect(leg - 4, 139, 15, 6, ROCK);
+            w.rect(leg - 8, 145, 23, 35, ROCK);
+        }
+    }
+    w.fill(19, 12, 114, 32, Water);
+    mount(w, (160, 106), |x, y| {
+        let p = xy((x, y));
+        let r = p.length();
+        r <= 8.
+            || (26.0..29.).contains(&r)
+            || (0..8).any(|i| {
+                let axis = V::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+                let (a, b) = (p.dot(axis), p.dot(axis.perp()));
+                (a > 0. && a < 45. && b.abs() <= 1.6)
+                    || ((41.0..45.).contains(&a) && b.abs() <= 5.5)
+            })
+    });
+}
+
+fn steam_balance(w: &mut World) {
+    // The open-bottom bells trap rising vapor. Their skirts put the center
+    // of mass below the bearing so gravity can restore the unloaded beam.
+    mount(w, (160, 74), |x, y| {
+        let x = x.abs();
+        let pointer = x <= 1 && (-38..=0).contains(&y) || x + (y + 34).abs() <= 4;
+        let skirt = (52..=54).contains(&x) || (120..=122).contains(&x);
+        let brace = (x - 87).abs() + y;
+        x * x + y * y <= 49
+            || pointer
+            || (x <= 122 && y.abs() <= 1)
+            || skirt && (1..=23).contains(&y)
+            || (31..=34).contains(&brace) && (1..=11).contains(&y)
+    });
+    // Fixed graduation marks every ten degrees, beyond the pointer's reach.
+    for i in -4..=4 {
+        let axis = V::from_angle((i as f32 * 10.).to_radians());
+        for r in 43..=if i % 2 == 0 { 50 } else { 46 } {
+            let (x, y) = cell(v(160.5, 74.5) - axis.perp() * r as f32);
+            w.rect(x, y, 2, 2, WALL);
+        }
+    }
+    for x in [73, 247] {
+        w.rect(x - 45, 165, 91, 15, ROCK);
+        for post in [x - 45, x + 39] {
+            w.rect(post, 126, 7, 40, WALL);
+            w.rect(post - 3, 122, 13, 5, ROCK);
+        }
+    }
+    w.rect(154, 89, 13, 76, ROCK);
+    w.rect(150, 86, 21, 6, WALL);
+    w.rect(150, 157, 21, 8, WALL);
+    w.rect(145, 165, 31, 15, ROCK);
+    // A loose charge of steam in overlapping plumes. A regular fill leaves
+    // a visible lattice until the first few ticks of gas diffusion.
+    for (origin, radii, count) in [
+        (v(72., 104.), v(30., 24.), 1900),
+        (v(57., 128.), v(18., 23.), 934),
+        (v(86., 133.), v(21., 26.), 1000),
+    ] {
+        for _ in 0..count {
+            let direction = V::from_angle(w.rng.f32() * std::f32::consts::TAU);
+            let p = origin + direction * radii * w.rng.f32().sqrt();
+            w.add(p, Steam);
+        }
+    }
+}
+
 pub fn scene(n: usize) -> World {
-    let mut w = World::new((320, 180), false, 7);
+    let mut w = World::new((320, 180), 7);
     match n {
         1 => {
             w.rect(0, 145, 60, 35, ROCK);
@@ -290,6 +454,27 @@ pub fn scene(n: usize) -> World {
                 w.fill(x + 2, 125 - depth, 72, depth, Water);
             }
         }
+        14 => {
+            w.rect(156, 88, 8, 92, WALL);
+            w.fill(5, 144, 146, 34, Water);
+            w.fill(170, 154, 142, 24, Brine);
+            w.fill(185, 120, 106, 20, Snow);
+        }
+        15 => {
+            w.rect(156, 85, 8, 95, WALL);
+            w.fill(3, 139, 150, 39, Water);
+            w.fill(172, 149, 142, 28, Resin);
+            w.rect(210, 80, 40, 6, WOOD);
+            w.rect(224, 86, 5, 94, WOOD);
+        }
+        16 => {
+            w.rect(60, 100, 8, 80, WOOD);
+            w.rect(252, 100, 8, 80, WOOD);
+            w.fill(72, 154, 176, 23, Oil);
+            w.fill(270, 143, 43, 31, Glow);
+        }
+        17 => waterwheel(&mut w),
+        18 => steam_balance(&mut w),
         _ => panic!("invalid scene"),
     };
     w.release();

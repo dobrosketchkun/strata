@@ -11,6 +11,13 @@ use std::{
     fs, io,
     path::PathBuf,
 };
+pub(crate) const TERRAIN_OPTIONS: world::WorldOptions = world::WorldOptions {
+    tile_size: Some((CW, CH)),
+    bedrock: true,
+    vent_smoke: true,
+    player_half: Some(V::new(2.35, 4.9)),
+    incendiary_blasts: true,
+};
 pub const GRID: Cell = (9, 9);
 pub const SIZE: Cell = (CW * GRID.0, CH * GRID.1);
 pub const START: V = V::new(144., 96.);
@@ -140,7 +147,7 @@ impl Mine {
             health: 100,
             grace: 0,
             hurt_flash: 0,
-            world: World::new(SIZE, true, seed as u64),
+            world: World::with_options(SIZE, seed as u64, TERRAIN_OPTIONS),
             seed,
             pos: START,
             vel: V::ZERO,
@@ -163,11 +170,32 @@ impl Mine {
         mine
     }
     pub fn home(&mut self) {
-        if self.shift(HOME) {
+        self.travel(regions::Region::Sump)
+    }
+    pub fn travel(&mut self, region: regions::Region) {
+        let dest = region.site();
+        let k = key(dest);
+        self.blocked = !self.shift((k.0 - GRID.0 / 2, k.1 - GRID.1 / 2));
+        if !self.blocked {
             self.health = 100;
             self.grace = 120;
             self.hurt_flash = 0;
-            self.pos = START;
+            self.pos = dest;
+            // A previous visit may have left a player-built wall at the marker.
+            if self.solid(dest) {
+                for radius in 1i32..=64 {
+                    if let Some(p) = (-radius..=radius)
+                        .flat_map(|d| [(d, -radius), (-radius, d), (radius, d), (d, radius)])
+                        .map(|c| dest + xy(c))
+                        .find(|&p| !self.solid(p))
+                    {
+                        self.pos = p;
+                        break;
+                    }
+                }
+            }
+            self.boot = None;
+            self.cooldown = 0;
             self.camera = self.pos - v(0., 13.);
             self.vel = V::ZERO
         }
