@@ -5,9 +5,9 @@ use super::*;
 use crate::props::Prop;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{BufReader, BufWriter, ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
@@ -303,21 +303,7 @@ fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
 }
 
 fn write_archive(g: &Mine, mut out: impl Write) -> io::Result<()> {
-    // Disk entries can be stale while a page is active or queued for eviction.
-    let pending: HashMap<_, _> = g.pending.iter().map(|(k, p)| (*k, p)).collect();
-    let mut pages: Vec<_> = pending.keys().copied().collect();
-    for entry in fs::read_dir(g.saved.path())? {
-        let path = entry?.path();
-        let k = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.split_once('_'))
-            .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
-            .ok_or_else(|| invalid("invalid cache name"))?;
-        if !g.active.contains(&k) && !pending.contains_key(&k) {
-            pages.push(k);
-        }
-    }
+    let mut pages: Vec<_> = g.cache.keys().collect();
     pages.sort_unstable();
     let state = State::capture(g, pages);
     state.validate(g.seed)?;
@@ -330,10 +316,10 @@ fn write_archive(g: &Mine, mut out: impl Write) -> io::Result<()> {
     write_block(&mut out, &lz4_flex::compress_prepend_size(&json))?;
     write_block(&mut out, &Page::encode(&g.world.cells, &g.world.p))?;
     for k in state.pages {
-        let bytes = match pending.get(&k) {
-            Some(page) => Page::encode(&page.cells, &page.p),
-            None => fs::read(file(&g.saved, k))?,
-        };
+        let bytes = g
+            .cache
+            .read(k)?
+            .ok_or_else(|| invalid("missing dormant chunk"))?;
         write_block(&mut out, &bytes)?;
     }
     out.flush()
@@ -357,7 +343,7 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
     state.validate(seed)?;
     let pages = std::mem::take(&mut state.pages);
     let window = read_block(&mut input, (SIZE.0 * SIZE.1) as usize + LIMIT * 26)?;
-    let g = state.restore(Page::decode(&window, SIZE)?)?;
+    let mut g = state.restore(Page::decode(&window, SIZE)?)?;
     let mut seen = g.active.clone();
     for k in pages {
         if !seen.insert(k) {
@@ -365,7 +351,8 @@ fn read_archive(mut input: impl Read, seed: u32) -> io::Result<Mine> {
         }
         let bytes = read_block(&mut input, AREA + LIMIT * 26)?;
         Page::decode(&bytes, (CW, CH))?;
-        fs::write(file(&g.saved, k), bytes)?;
+        g.cache.insert(k, bytes);
+        g.cache.trim(usize::MAX)?;
     }
     if input.read(&mut [0])? != 0 {
         return Err(invalid("unexpected data after last chunk"));
@@ -573,12 +560,20 @@ mod tests {
         let keg = Prop::Keg { armed: true }.spawn(&mut g.world, local);
         g.world.rigid.parts.get_mut(&keg).unwrap().target = Some(id);
         g.world.set((300, 200), WALL);
+        // Force the landing to disk before making a newer edit to it.
+        for _ in 0..g.active.len() {
+            g.cache.spill().unwrap();
+        }
         g.home();
         assert!(!g.blocked);
-        // The cache now has an older copy. Save while the new page is still pending.
+        // Save the Caldera from disk and the revised landing from memory.
+        for _ in 0..g.active.len() {
+            g.cache.spill().unwrap();
+        }
+        // The disk copy is stale. The checkpoint must use the in-memory page.
         g.world.set((311, 183), LAMP);
         g.travel(Region::Pines);
-        assert!(!g.blocked && !g.pending.is_empty());
+        assert!(!g.blocked && g.cache.keys().next().is_some());
         let mut bytes = Vec::new();
         write_archive(&g, &mut bytes).unwrap();
         drop(g);

@@ -35,7 +35,7 @@ fn overhead() {
 }
 
 use super::*;
-use crate::perf::{Probe, Stats, BUDGET, PHASES};
+use crate::perf::{Probe, Sample, Stats, BUDGET, PHASES};
 use std::time::{Duration, Instant};
 
 // A dam break in open sky keeps travel and combat out of this sample.
@@ -62,6 +62,9 @@ fn flood(seed: u32) -> Mine {
 }
 
 pub fn benchmark(seed: u32) {
+    if app::arg("--stream") {
+        return stream(seed);
+    }
     if app::arg("--overhead") {
         return overhead();
     }
@@ -178,5 +181,48 @@ pub fn benchmark(seed: u32) {
                 println!("  peak streaming on a shift frame {peak:.2} ms");
             }
         }
+    }
+}
+
+// Drive the real camera streaming path at one pixel per tick. Leave physics
+// and rendering idle so collisions cannot change which boundaries we cross.
+fn stream(seed: u32) {
+    let mut g = Mine::new(seed);
+    let start = g.origin + xy(SIZE) * 0.5;
+    let width = terrain::CW;
+    let distance = 48 * width;
+    println!(
+        "Chunk streaming only, seed {seed}, {} workers",
+        rayon::current_num_threads()
+    );
+    for phase in ["explore", "return", "reverse"] {
+        let mut crossings = vec![];
+        let mut steady = vec![];
+        for i in 1..=distance {
+            let x = match phase {
+                "explore" => i,
+                "return" => distance - i,
+                _ => width - (i % (2 * width) - width).abs(),
+            };
+            g.camera = start + V::X * x as f32;
+            let before = g.origin;
+            let t = Instant::now();
+            g.center();
+            let sample = Sample {
+                ms: t.elapsed().as_secs_f64() * 1000.,
+                ..Default::default()
+            };
+            assert!(!g.blocked);
+            if g.origin == before {
+                steady.push(sample);
+            } else {
+                crossings.push(sample);
+            }
+        }
+        assert_eq!(crossings.len(), 48);
+        let moving = Stats::from_frames(crossings.iter());
+        let other = Stats::from_frames(steady.iter());
+        println!("{phase} {} crossings | p50 {:.3} p95 {:.3} max {:.3} ms | other ticks max {:.3} ms | total {:.1} ms",
+            crossings.len(),moving.p50,moving.p95,moving.max,other.max,moving.elapsed+other.elapsed);
     }
 }

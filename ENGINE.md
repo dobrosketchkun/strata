@@ -58,7 +58,9 @@ The JSON format has a version number and named materials. It supports lab terrai
 
 ## Expedition saves
 
-[Checkpoint storage](src/mine/save.rs) belongs to the Expedition host. Format 1 begins with `STRATA` and a little-endian version. Each subsequent block has a byte count and CRC32. A compressed JSON manifest lists dormant chunk coordinates, the active window origin, the miner, wildlife, rigid geometry, poses, attachments, timers, heat and random generator state. The active terrain and particles follow in solver order, then one compressed page per dormant chunk. Active and pending data take precedence over stale cache files.
+[Checkpoint storage](src/mine/save.rs) belongs to the Expedition host. Format 1 begins with `STRATA` and a little-endian version. Each subsequent block has a byte count and CRC32. A compressed JSON manifest lists dormant chunk coordinates, the active window origin, the miner, wildlife, rigid geometry, poses, attachments, timers, heat and random generator state. The active terrain and particles follow in solver order, then one compressed page per dormant chunk.
+
+The [dormant chunk index](src/mine/cache.rs) records whether a chunk lives in memory or on disk. Streaming and checkpoint writes consult this index so an older temporary file cannot replace a newer edit. A shift removes incoming entries only after decoding succeeds and all their particles fit. The cache targets 8 MiB of compressed data or 1,024 chunks, whichever fills first. A shift can temporarily add one window beyond that budget. Each subsequent stationary tick writes at most one excess page to disk. A new shift drains any remaining excess first. Failed writes retain the in-memory copy.
 
 On load the host validates the manifest and pages, creates a private streaming cache and rebuilds the collision geometry and joints. A shared index across active and frozen pieces lets it reconnect links using fresh object IDs. Rapier contact history and solver caches are rebuilt, so future motion can diverge slightly. A checkpoint is independent of the Workshop files used to build the scene.
 
@@ -99,6 +101,16 @@ The following comparison alternated the previous and revised release builds on t
 | Dam break | 10.38 ms | 7.22 ms | 13.48 ms | 10.53 ms |
 
 The clearest gain was the dam break. The median combined density and force cost fell from 7.98 to 5.05 ms per frame. Hover and flight still had slower frames at the 95th percentile. Separate paired solver tests showed little change for dry sand and smoke.
+
+### Chunk streaming measurements
+
+The streaming benchmark drives the camera one pixel per tick with physics and rendering idle. It covers 48 crossings per scenario. The table shows the median of three runs per build on the same Ryzen 7 5800H, with eight workers, seed 37 and release builds. These times measure a single window shift. The test route fits in the memory cache.
+
+| Scenario | Previous p50 | Revised p50 | Previous p95 | Revised p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Explore new terrain | 3.24 ms | 2.24 ms | 3.93 ms | 2.82 ms |
+| Return along the route | 2.25 ms | 1.13 ms | 3.14 ms | 1.60 ms |
+| Repeated boundary crossing | 5.82 ms | 1.24 ms | 8.59 ms | 1.70 ms |
 
 ## Recommended roadmap
 

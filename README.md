@@ -150,7 +150,7 @@ Run `expedition.bat --seed 123` to explore a different mine. Try draining the re
 
 The simulation follows the camera with a 9 × 9 grid of 80 × 60 chunks. This keeps a border of active terrain around even the widest view, so particles can move between chunks before they come into sight. Zooming leaves the same 720 × 540 area active. Each chunk reuses its collision geometry until its terrain changes.
 
-Chunks leaving this window freeze. Terrain and particles go into compressed temporary files. The game spreads writes over subsequent ticks and finishes any pending writes before the next shift. Detached bodies freeze in memory by their center chunk and retain their shape, motion and orientation. Smoke vents at the far edge. Other matter can accumulate there. Local wood heat outside the window is discarded.
+Chunks leaving this window freeze. Expedition keeps recently unloaded terrain and particles compressed in memory so you can turn around without waiting for disk access. When the cache exceeds 8 MiB or 1,024 chunks, older chunks spill to temporary files. Checkpoints include both in-memory and disk-backed chunks. Detached bodies freeze in memory by their center chunk and retain their shape, motion and orientation. Smoke vents at the far edge. Other matter can accumulate there. Local wood heat outside the window is discarded.
 
 ## Performance monitor
 
@@ -176,6 +176,7 @@ cargo test --locked --release --lib soak -- --ignored --nocapture
 .\expedition.bat --check
 .\expedition.bat --bench
 .\expedition.bat --bench --paced
+.\expedition.bat --bench --stream
 .\expedition.bat --bench --unprofiled
 .\expedition.bat --bench --overhead
 .\run.bat --stress 20
@@ -183,6 +184,8 @@ cargo test --locked --release --lib soak -- --ignored --nocapture
 ```
 
 The Expedition benchmark starts at X −344, Y −401 in Wide view. It measures hovering, repeated blasts, then diagonal flight while firing. A separate dam break releases 21,700 water particles in open sky. Each scenario reports CPU phase averages, frame time percentiles, shifts and simulated seconds per wall second. The flight path can vary slightly with impacts.
+
+Use `--bench --stream` to isolate chunk loading and unloading. The camera explores 48 boundaries, returns along the same path, then crosses one boundary 48 times. The report separates crossing times from the slowest tick between crossings. Physics and rendering stay idle during this test.
 
 By default each sample includes one tick and one CPU render with no frame cap. The speed then measures throughput. Use `--paced` to target 60 Hz with the game's catch-up limit. Paced percentiles include sleep, while the over-budget count measures CPU work. Both modes exclude window presentation and GPU uploads. Use `--unprofiled` to skip detailed phase timers or `--overhead` for a paired timer cost estimate on two identical small tanks. The latter excludes drawing the monitor.
 

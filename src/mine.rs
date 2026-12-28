@@ -6,11 +6,11 @@ use crate::{
     *,
 };
 use rayon::prelude::*;
+mod cache;
 pub(crate) mod save;
 use std::{
     collections::{HashMap, HashSet},
-    fs, io,
-    path::PathBuf,
+    io,
 };
 pub(crate) const TERRAIN_OPTIONS: world::WorldOptions = world::WorldOptions {
     tile_size: Some((CW, CH)),
@@ -70,13 +70,7 @@ fn origin((x, y): Cell) -> V {
 fn key(p: V) -> Cell {
     cell(p / xy((CW, CH)))
 }
-fn file(dir: &tempfile::TempDir, (x, y): Cell) -> PathBuf {
-    dir.path().join(format!("{x}_{y}.lz4"))
-}
 impl Page {
-    fn store(&self, path: PathBuf) -> io::Result<()> {
-        fs::write(path, Self::encode(&self.cells, &self.p))
-    }
     fn encode(cells: &[u8], particles: &[Particle]) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(cells.len() + 26 * particles.len());
         bytes.extend_from_slice(cells);
@@ -87,9 +81,6 @@ impl Page {
             }
         }
         lz4_flex::compress_prepend_size(&bytes)
-    }
-    fn load(path: PathBuf) -> io::Result<Self> {
-        Self::decode(&fs::read(path)?, (CW, CH))
     }
     fn decode(bytes: &[u8], size: Cell) -> io::Result<Self> {
         let area = (size.0 * size.1) as usize;
@@ -162,8 +153,7 @@ pub struct Mine {
     cooldown: u32,
     pub boot: Option<(V, usize, bool)>,
     active: HashSet<Cell>,
-    pending: Vec<(Cell, Page)>,
-    saved: tempfile::TempDir,
+    cache: cache::Cache,
     frozen: HashMap<Cell, Vec<(Piece, Pose)>>,
 }
 impl Mine {
@@ -194,8 +184,7 @@ impl Mine {
             cooldown: 0,
             boot: None,
             active: HashSet::new(),
-            pending: Vec::new(),
-            saved: tempfile::tempdir()?,
+            cache: cache::Cache::new()?,
             frozen: HashMap::new(),
         })
     }
@@ -235,45 +224,23 @@ impl Mine {
     }
     pub fn shift(&mut self, anchor: Cell) -> bool {
         let next = origin(anchor);
-        // A flight step evicts a strip of chunks at once. Spread their writes
-        // over stationary ticks. Before another shift, finish the strip so a
-        // quick reversal always reads the latest state, even after an IO error.
-        if !self.active.is_empty() && self.origin == next {
-            if let Some((k, page)) = self.pending.last() {
-                if let Err(err) = page.store(file(&self.saved, *k)) {
-                    eprintln!("Writing mine: {err}");
-                    return false;
-                }
-                self.pending.pop();
-            }
+        let stationary = !self.active.is_empty() && self.origin == next;
+        if let Err(err) = self.cache.trim(if stationary { 1 } else { usize::MAX }) {
+            eprintln!("Writing mine: {err}");
+            return false;
+        }
+        if stationary {
             return true;
         }
         let new: HashSet<_> = keys(anchor).collect();
         let seed = self.seed;
-        let dir = &self.saved;
-        if !self.pending.is_empty() {
-            if let Err(err) = self
-                .pending
-                .par_iter()
-                .try_for_each(|(k, page)| page.store(file(dir, *k)))
-            {
-                eprintln!("Writing mine: {err}");
-                return false;
-            }
-            self.pending.clear();
-        }
+        let cache = &self.cache;
         let incoming: Vec<_> = keys(anchor).filter(|k| !self.active.contains(k)).collect();
         let incoming: io::Result<Vec<_>> = incoming
             .into_par_iter()
-            .map(|k| {
-                let path = file(dir, k);
-                let saved = path.exists();
-                let page = if saved {
-                    Page::load(path)?
-                } else {
-                    generate(seed, k)
-                };
-                Ok((k, page, saved))
+            .map(|k| match cache.read(k)? {
+                Some(bytes) => Ok((k, Page::decode(&bytes, (CW, CH))?, true)),
+                None => Ok((k, generate(seed, k), false)),
             })
             .collect();
         let incoming = match incoming {
@@ -309,19 +276,34 @@ impl Mine {
             }
             outgoing.insert(k, page);
         }
-        let mut particles = Vec::with_capacity(w.p.len());
+        let added: usize = incoming.iter().map(|(_, page, _)| page.p.len()).sum();
+        if added > LIMIT {
+            return false;
+        }
+        let delta = self.origin - next;
+        let old = key(self.origin);
+        let mut particles = Vec::with_capacity((w.p.len() + added).min(LIMIT));
         let mut fresh = vec![];
+        // Most particles stay inside the overlap. Only look up a chunk for
+        // those leaving it. Test in the old coordinates before adding delta,
+        // since translation can round a position onto the far edge.
+        let lo = -delta;
+        let hi = lo + xy(SIZE);
         for mut q in w.p.iter().copied() {
-            let local_key = key(q.p);
-            let old = key(self.origin);
-            let k = (local_key.0 + old.0, local_key.1 + old.1);
-            if let Some(page) = outgoing.get_mut(&k) {
-                q.p -= origin(local_key);
-                page.p.push(q)
-            } else {
-                q.p += self.origin - next;
-                particles.push(q)
+            if q.p.cmplt(lo).any() || q.p.cmpge(hi).any() {
+                let local_key = key(q.p);
+                let k = (local_key.0 + old.0, local_key.1 + old.1);
+                if let Some(page) = outgoing.get_mut(&k) {
+                    q.p -= origin(local_key);
+                    page.p.push(q);
+                    continue;
+                }
             }
+            q.p += delta;
+            particles.push(q)
+        }
+        if particles.len() + added > LIMIT {
+            return false;
         }
         for (k, page, saved) in incoming {
             let d = origin(k) - next;
@@ -334,14 +316,13 @@ impl Mine {
                 fresh.push((k, page))
             }
         }
-        if particles.len() > LIMIT {
-            return false;
+        self.cache.activate(&new);
+        for (k, page) in outgoing {
+            self.cache.insert(k, Page::encode(&page.cells, &page.p));
         }
-        self.pending.extend(outgoing);
         for q in &mut particles {
             q.p = q.p.clamp(V::ZERO, xy(SIZE) - V::splat(0.0001))
         }
-        let delta = self.origin - next;
         for h in w.rigid.parts.keys().copied().collect::<Vec<_>>() {
             let mut s = w.rigid.pose(h);
             if point_in(s.pos + delta, xy(SIZE)) {
@@ -393,7 +374,7 @@ impl Mine {
     pub fn active_chunks(&self) -> usize {
         self.active.len()
     }
-    fn center(&mut self) {
+    pub(crate) fn center(&mut self) {
         // Stream around the actual view, including camera lag and the look-up offset.
         let d = self.camera - self.origin - xy(SIZE) * 0.5;
         let mut anchor = key(self.origin);
