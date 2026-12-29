@@ -14,6 +14,22 @@ Double-click a launcher in the project root. Source builds need stable Rust. For
 
 **First project** — open Studio, click **New project**, choose a biome and click **Playtest**. Click an asset to edit it. **Play draft** lets you try unsaved changes in a temporary world.
 
+## Screenshots
+
+Click any screenshot to open it at full size.
+
+| Expedition · The Sump | Matter Lab · Light gates |
+| :---: | :---: |
+| [![A blast tears through the floor between sand and water tanks in a torchlit cavern](docs/images/expedition-sump.png)](docs/images/expedition-sump.png) | [![Lava, sun dust and elixir pour from three hoppers into separate pools](docs/images/lab-light-gates.png)](docs/images/lab-light-gates.png) |
+
+| Strata Studio · Project browser | World editor · Amber Refinery |
+| :---: | :---: |
+| [![Studio shows a Pine Ridge terrain preview beside the material browser](docs/images/studio-projects.png)](docs/images/studio-projects.png) | [![A map of the refinery with tanks, encounter markers and terrain controls](docs/images/world-amber-refinery.png)](docs/images/world-amber-refinery.png) |
+
+| Material editor · Moon ink | Entity editor · Puffball animation |
+| :---: | :---: |
+| [![Moon dust reacts with water in the mixing chamber to produce moon ink](docs/images/material-moon-ink.png)](docs/images/material-moon-ink.png) | [![A Puffball sprite on the pixel grid beside its idle animation preview and palette](docs/images/entity-puffball.png)](docs/images/entity-puffball.png) |
+
 ## Guides
 
 - [App controls and Cargo commands](docs/GUIDE.md) · [Workshop](docs/GUIDE.md#workshop) · [Saving and resuming](docs/GUIDE.md#saving-and-resuming)
