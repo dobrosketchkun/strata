@@ -6,17 +6,17 @@ Strata is a specialized 2D engine for destructible worlds. Its shared unit is a 
 
 | Owner | Responsibility |
 | --- | --- |
-| [strata-engine](engine/src/lib.rs) | Coordinates, fixed-step clock, materials, particle solver, terrain colliders, fracture, joints and physical prop behavior |
-| [World](engine/src/world.rs) | Combines the solvers and exposes painting, cutting, terrain updates and simulation ticks |
-| [Matter Lab](src/scenes.rs) | Experiment layouts, brush choices and hints |
-| [Expedition](src/mine.rs) | Player, camera, streaming, chunk storage and coordination with terrain, regions and creatures |
-| [Desktop apps](src/app.rs) | Macroquad window, input, [shared controls](src/app/ui.rs), [pixel renderer](src/view.rs) and desktop launchers |
+| [strata-engine](../engine/src/lib.rs) | Coordinates, fixed-step clock, materials, particle solver, terrain colliders, fracture, joints and physical prop behavior |
+| [World](../engine/src/world.rs) | Combines the solvers and exposes painting, cutting, terrain updates and simulation ticks |
+| [Matter Lab](../src/scenes.rs) | Experiment layouts, brush choices and hints |
+| [Expedition](../src/mine.rs) | Player, camera, streaming, chunk storage and coordination with terrain, regions and creatures |
+| [Desktop apps](../src/app.rs) | Macroquad window, input, [shared controls](../src/app/ui.rs), [pixel renderer](../src/view.rs) and desktop launchers |
 
 The two applications depend on the engine. The engine has no dependency on the applications, their world dimensions, a window or graphics hardware. It still contains specific materials, reactions and physical prop types. Its public structs expose internals that may change.
 
 ## Build a third simulation
 
-The [sluice example](engine/examples/sluice.rs) is a small host. It fills an upper tank, ticks a closed gate for one second, erases the gate and reports how many water particles reach the lower tank.
+The [sluice example](../engine/examples/sluice.rs) is a small host. It fills an upper tank, ticks a closed gate for one second, erases the gate and reports how many water particles reach the lower tank.
 
 ```powershell
 cargo run --release --locked -p strata-engine --example sluice
@@ -36,11 +36,11 @@ strata-engine = { path = "../engine" }
 4. Call `advance(None)` once per 60 Hz tick. For an interactive host, `Clock::due` converts elapsed seconds into a bounded number of ticks. Each tick includes three solver substeps.
 5. Read terrain from `world.cells`, particles from `world.p` and moving parts and poses from `world.rigid`. The host chooses how to draw or measure them.
 
-`World::with_options` selects different terrain, smoke, player and blast behavior. Expedition's [configuration](src/mine.rs) enables cached terrain tiles. Tiles must divide the world exactly. After shifting the active window, the host supplies the new terrain and calls `rebuild_shifted` with the displacement of the old cells in local coordinates. The host owns the offscreen world.
+`World::with_options` selects different terrain, smoke, player and blast behavior. Expedition's [configuration](../src/mine.rs) enables cached terrain tiles. Tiles must divide the world exactly. After shifting the active window, the host supplies the new terrain and calls `rebuild_shifted` with the displacement of the old cells in local coordinates. The host owns the offscreen world.
 
 ## Material registry
 
-The [headless registry](engine/src/materials.rs) parses [materials.json](engine/materials.json). A host can validate a candidate with `Registry::parse`. Call `materials::install` once at startup before using any materials. Without an explicit installation the first lookup selects the bundled file. Ordinary worlds share that immutable registry.
+The [headless registry](../engine/src/materials.rs) parses [materials.json](../engine/materials.json). A host can validate a candidate with `Registry::parse`. Call `materials::install` once at startup before using any materials. Without an explicit installation the first lookup selects the bundled file. Ordinary worlds share that immutable registry.
 
 For an isolated physics preview, pass `Arc::new(Registry::parse(json)?)` as the last argument to `World::with_materials(size, seed, options, pack)`. Resolve IDs and inspect properties with `world.materials()`. Use `world.add` or `world.fill` to initialize particles with that registry. Each world keeps its definitions through spawning, reactions, thermal changes and decay. The [material editor](MATERIALS.md) rebuilds its disposable world after each accepted edit. Standalone `Kind` helpers, scripts and save formats still use the startup registry.
 
@@ -56,25 +56,25 @@ fn make_world(json: &str) -> Result<World, String> {
 }
 ```
 
-The solver looks up compact numeric properties by particle kind. Contact rules compile to ordered rows with 64-bit neighbor masks. A presence mask skips the grid search when no pair can react. Contacts read the old state and apply products together every fourth tick. Heat and timed phase changes run at the solver's 180 Hz substep rate. Products keep position and velocity and receive fresh lifetime, exposure and tag values. The [pack guide](README.md#material-packs) describes fields, limits and the Rust behaviors retained for specific materials.
+The solver looks up compact numeric properties by particle kind. Contact rules compile to ordered rows with 64-bit neighbor masks. A presence mask skips the grid search when no pair can react. Contacts read the old state and apply products together every fourth tick. Heat and timed phase changes run at the solver's 180 Hz substep rate. Products keep position and velocity and receive fresh lifetime, exposure and tag values. The [pack guide](GUIDE.md#material-packs) describes fields, limits and the Rust behaviors retained for specific materials.
 
 Use `kind.material()` for live art and names. The original `fluid::KINDS`, `NAMES` and `COLORS` arrays describe the 27 stock entries. Iterate `materials::registry().materials()` for the full active set. Numeric slots are internal. Workshop JSON records a stable key including phase for added particles. Expedition archives keep the original 27 byte values and an optional table for additional keys. On load, the reader translates both active and dormant pages. A missing material in use returns an unsupported-format error, preserving the checkpoint and backup. Unused entries may be removed.
 
 ## Authoring and reuse
 
-The [blueprint module](engine/src/blueprint.rs) captures a whole lab scene or a rectangular selection. The [Workshop](README.md#workshop) provides mouse editing, file storage, undo and a temporary playtest. Expedition reads the same parts and scenes from its Field kit.
+The [blueprint module](../engine/src/blueprint.rs) captures a whole lab scene or a rectangular selection. The [Workshop](GUIDE.md#workshop) provides mouse editing, file storage, undo and a temporary playtest. Expedition reads the same parts and scenes from its Field kit.
 
 `Blueprint::capture` uses world coordinates for the selection. It stores particle and body positions relative to that rectangle. Each body keeps its own material cells and axle location. `rotate` changes the pose and velocities while keeping the axle attached to the same cell. `place` builds independent bodies and joints. The host must check gameplay constraints such as player clearance before placing.
 
 Workshop JSON stores terrain, particles, axles, links and props. Include both the weight and its anchor when capturing a chain. Rotation moves the anchor with its support. A scene records an initial design. Live creatures and their combat state belong to Expedition checkpoints.
 
-The engine's [prefab compiler](engine/src/prefab.rs) converts named shapes, materials and local release links into ordinary blueprints. Use `strata_engine::prefab::compile(json)` after installing the material registry. Kicks, chains, impact capsules and fracture run in the engine. The [desktop host](src/gameplay.rs) interprets release links on collision.
+The engine's [prefab compiler](../engine/src/prefab.rs) converts named shapes, materials and local release links into ordinary blueprints. Use `strata_engine::prefab::compile(json)` after installing the material registry. Kicks, chains, impact capsules and fracture run in the engine. The [desktop host](../src/gameplay.rs) interprets release links on collision.
 
-The [entity catalog](src/entities.rs) resolves creatures, regional spawn lists, prefabs and script bindings at startup. The [pack guide](ENTITIES.md) covers the files, their limits and how saved actors resolve their definitions.
+The [entity catalog](../src/entities.rs) resolves creatures, regional spawn lists, prefabs and script bindings at startup. The [pack guide](ENTITIES.md) covers the files, their limits and how saved actors resolve their definitions.
 
 ## Gameplay API
 
-[Events and commands](engine/src/events.rs) connect the simulation to the host. The desktop [gameplay module](src/gameplay.rs) implements the impact switch for both applications. The engine knows about objects, links and joints. The host decides what a hit should do.
+[Events and commands](../engine/src/events.rs) connect the simulation to the host. The desktop [gameplay module](../src/gameplay.rs) implements the impact switch for both applications. The engine knows about objects, links and joints. The host decides what a hit should do.
 
 - `Piece::id()` returns a process-local `ObjectId`. Use `world.pose(id)` to query an active object. For streaming, `Rigid::suspend` and `resume` preserve identity without reporting destruction or creation.
 - Read `world.events()` after each `advance`, including every catch-up tick. The slice lasts until the next advance. Commands apply immediately. Their events appear in the next completed batch. Positions are local to the active window at event time.
@@ -84,33 +84,33 @@ The [entity catalog](src/entities.rs) resolves creatures, regional spawn lists, 
 
 ## Scripted parts
 
-The headless [script module](engine/src/script.rs) compiles a Rhai function library. Attach a `script::Instance` to a `Piece`, call `World::advance` and then call `Program::step(&mut world, player_center)` once per tick. The desktop host already performs both calls. It handles ordinary impact switches first, leaving scripted links to their functions.
+The headless [script module](../engine/src/script.rs) compiles a Rhai function library. Attach a `script::Instance` to a `Piece`, call `World::advance` and then call `Program::step(&mut world, player_center)` once per tick. The desktop host already performs both calls. It handles ordinary impact switches first, leaving scripted links to their functions.
 
 Each function receives a snapshot of one body and its surroundings. The engine collects actions from successful calls, then delivers them in object ID order. The instance keeps its own age, state, countdown and kick flag. Suspending the piece freezes these fields. Fracture retires the script with its owner. Workshop copies receive independent state. A checkpoint stores function names and state, never executable code.
 
 The Lab compiles and checks a replacement library before swapping it in. Reload checks names required by prefabs, the active design and undo history. See the [scripting guide](SCRIPTING.md) for examples, runtime limits and error handling.
 
-For gameplay scripts, compile a [`script::Director`](engine/src/script/actors.rs), check each entry against its `Role` and keep one `Instance` per actor. Supply `Signals` to `run` and apply the returned `Effect` values in order. A failed call returns no effects and records the error on that instance. The host controls scheduling and collision checks.
+For gameplay scripts, compile a [`script::Director`](../engine/src/script/actors.rs), check each entry against its `Role` and keep one `Instance` per actor. Supply `Signals` to `run` and apply the returned `Effect` values in order. A failed call returns no effects and records the error on that instance. The host controls scheduling and collision checks.
 
-[Expedition](src/powers.rs) casts abilities before physics, runs [creature decisions](src/monsters.rs) during wildlife updates and samples world events after combat. All enabled events receive the same observations before any of their effects run. Checkpoints store script names and state alongside the actors. The pack supplies the code on restart.
+[Expedition](../src/powers.rs) casts abilities before physics, runs [creature decisions](../src/monsters.rs) during wildlife updates and samples world events after combat. All enabled events receive the same observations before any of their effects run. Checkpoints store script names and state alongside the actors. The pack supplies the code on restart.
 
 ## Expedition saves
 
-[Checkpoint storage](src/mine/save.rs) belongs to the Expedition host. Format 1 begins with `STRATA` and a little-endian version. Each subsequent block has a byte count and CRC32. A compressed JSON manifest lists dormant chunk coordinates, the active window origin, the miner, wildlife, rigid geometry, poses, attachments, timers, heat and random generator state. The active terrain and particles follow in solver order, then one compressed page per dormant chunk.
+[Checkpoint storage](../src/mine/save.rs) belongs to the Expedition host. Format 1 begins with `STRATA` and a little-endian version. Each subsequent block has a byte count and CRC32. A compressed JSON manifest lists dormant chunk coordinates, the active window origin, the miner, wildlife, rigid geometry, poses, attachments, timers, heat and random generator state. The active terrain and particles follow in solver order, then one compressed page per dormant chunk.
 
-The [dormant chunk index](src/mine/cache.rs) records whether a chunk lives in memory or on disk. Streaming and checkpoint writes consult this index so an older temporary file cannot replace a newer edit. A shift removes incoming entries only after decoding succeeds and all their particles fit. The cache targets 8 MiB of compressed data or 1,024 chunks, whichever fills first. A shift can temporarily add one window beyond that budget. Each subsequent stationary tick writes at most one excess page to disk. A new shift drains any remaining excess first. Failed writes retain the in-memory copy.
+The [dormant chunk index](../src/mine/cache.rs) records whether a chunk lives in memory or on disk. Streaming and checkpoint writes consult this index so an older temporary file cannot replace a newer edit. A shift removes incoming entries only after decoding succeeds and all their particles fit. The cache targets 8 MiB of compressed data or 1,024 chunks, whichever fills first. A shift can temporarily add one window beyond that budget. Each subsequent stationary tick writes at most one excess page to disk. A new shift drains any remaining excess first. Failed writes retain the in-memory copy.
 
 On load the host validates the manifest and pages, creates a private streaming cache and rebuilds the collision geometry and joints. A shared index across active and frozen pieces lets it reconnect links using fresh object IDs. Rapier contact history and solver caches are rebuilt, so future motion can diverge slightly. A checkpoint is independent of the Workshop files used to build the scene.
 
 Writes use a per-seed lock and a temporary file in the save directory. The host flushes, syncs and reloads the candidate before replacing the primary. A separate atomic replacement keeps the previous valid checkpoint as a backup. Recovery leaves that backup intact. Unknown versions disable writing for the session.
 
-The [save controller](src/app/progress.rs) schedules a checkpoint after 7,200 simulation ticks by default. Manual saves restart the timer. One writer handles a snapshot at a time. The game thread copies the active cells and particles, captures the manifest fields and clones the dormant page index. Compressed pages are shared by reference. Each spill uses a unique temporary file so revisiting, modifying and evicting a page cannot overwrite a writer's copy. The worker sorts the page keys, compresses the active data, writes, verifies and rotates files. Exit waits for a pending worker before saving the final state. A failed background write offers a retry and resets the timer to avoid repeated prompts every frame.
+The [save controller](../src/app/progress.rs) schedules a checkpoint after 7,200 simulation ticks by default. Manual saves restart the timer. One writer handles a snapshot at a time. The game thread copies the active cells and particles, captures the manifest fields and clones the dormant page index. Compressed pages are shared by reference. Each spill uses a unique temporary file so revisiting, modifying and evicting a page cannot overwrite a writer's copy. The worker sorts the page keys, compresses the active data, writes, verifies and rotates files. Exit waits for a pending worker before saving the final state. A failed background write offers a retry and resets the timer to avoid repeated prompts every frame.
 
 Heat samples use a 4 × 4 pixel grid. Leaving the active window freezes each sample in its chunk's local coordinates. Samples return only after the incoming pages have passed validation and fit the particle budget. The optional `frozen_heat` field in the format 1 manifest groups samples by dormant chunk and defaults to empty for existing saves.
 
 ## Lighting and effects
 
-The [lighting pass](src/view/lighting.rs) runs after particles, terrain and moving bodies have filled the canvas. It reads the material IDs used by the inspector and writes only to the color buffer. Sprites and the interface are drawn afterwards. The two apps share the same pass. Its animations use the simulation tick and consume no simulation randomness.
+The [lighting pass](../src/view/lighting.rs) runs after particles, terrain and moving bodies have filled the canvas. It reads the material IDs used by the inspector and writes only to the color buffer. Sprites and the interface are drawn afterwards. The two apps share the same pass. Its animations use the simulation tick and consume no simulation randomness.
 
 Diffuse light uses a world-aligned grid of 4 × 4 pixels. Each cell keeps the strongest source per color channel. Two sweeps propagate light through air and attenuate it in smoke, steam and water. Opaque cells receive light but pass on only their own emission. Bilinear sampling softens the result. This bounds the cost of a full lava lake but can soften thin shadows or leak light when an emitter and a wall share a cell. Sources outside the canvas are omitted.
 
@@ -118,17 +118,17 @@ The miner's headlamp traces a separate fan of rays up to 96 pixels against the f
 
 ## Presentation and app boundaries
 
-The [visual registry](src/assets.rs) validates sprite rows, palettes, offsets, frame durations and layer references. Each [monster](src/monsters.rs) holds a motion state and an age in simulation ticks. The timer restarts on transitions. Damage takes priority over windup, attack, movement and idle. A dash or the first nine ticks of attack recovery select the attack pose. Checkpoints preserve the animation clock. Older checkpoints default to idle. Rendering uses no simulation randomness. See the [pack guide](README.md#make-an-asset-pack).
+The [visual registry](../src/assets.rs) validates sprite rows, palettes, offsets, frame durations and layer references. Each [monster](../src/monsters.rs) holds a motion state and an age in simulation ticks. The timer restarts on transitions. Damage takes priority over windup, attack, movement and idle. A dash or the first nine ticks of attack recovery select the attack pose. Checkpoints preserve the animation clock. Older checkpoints default to idle. Rendering uses no simulation randomness. See the [pack guide](GUIDE.md#make-an-asset-pack).
 
-[Preferences](src/app/settings.rs) use separate JSON files and a temporary file for replacement. The modal panel suspends simulation while the draft is open. The packaged executables use the directory containing the executable for all relative paths. [Packaging](package.ps1) creates a portable Windows x64 ZIP with a static C runtime and no audio backend.
+[Preferences](../src/app/settings.rs) use separate JSON files and a temporary file for replacement. The modal panel suspends simulation while the draft is open. The packaged executables use the directory containing the executable for all relative paths. [Packaging](../tools/package.ps1) creates a portable Windows x64 ZIP with a static C runtime and no audio backend.
 
-The [mixer](src/audio.rs) and [sound registry](src/audio/assets.rs) are available to desktop hosts through the optional `audio` feature. The previews never instantiate the mixer. Engine events and Expedition encounters remain available to host code. Audio hosts can process one batch per completed tick, including catch-up ticks. A bounded channel feeds a CPAL output callback with up to twenty voices. The default sound set uses eleven original recordings trimmed, filtered, faded and converted to mono PCM for eighteen cues. The material sounds setting belongs to the optional audio host.
+The [mixer](../src/audio.rs) and [sound registry](../src/audio/assets.rs) are available to desktop hosts through the optional `audio` feature. The previews never instantiate the mixer. Engine events and Expedition encounters remain available to host code. Audio hosts can process one batch per completed tick, including catch-up ticks. A bounded channel feeds a CPAL output callback with up to twenty voices. The default sound set uses eleven original recordings trimmed, filtered, faded and converted to mono PCM for eighteen cues. The material sounds setting belongs to the optional audio host.
 
 ## Performance measurements
 
-Set `world.timings = Some(Default::default())` before a batch of ticks. Read and clear it with `world.timings.take()` afterwards. [Phase timings](engine/src/profile.rs) accumulate elapsed milliseconds across all three particle substeps and any catch-up ticks. Measuring around whole passes includes time waiting for parallel workers. The default is off.
+Set `world.timings = Some(Default::default())` before a batch of ticks. Read and clear it with `world.timings.take()` afterwards. [Phase timings](../engine/src/profile.rs) accumulate elapsed milliseconds across all three particle substeps and any catch-up ticks. Measuring around whole passes includes time waiting for parallel workers. The default is off.
 
-The [desktop measurements](src/perf.rs) use the same frame samples and nearest-rank percentiles for the [live monitor](src/app/performance.rs) and [headless benchmark](src/checks/bench.rs). The live frame ends when the next frame starts. The host measures chunk streaming separately from solver work. Clock diagnostics expose the backlog and time dropped by the latest scheduling decision. See the [monitor guide](README.md#performance-monitor).
+The [desktop measurements](../src/perf.rs) use the same frame samples and nearest-rank percentiles for the [live monitor](../src/app/performance.rs) and [headless benchmark](../src/checks/bench.rs). The live frame ends when the next frame starts. The host measures chunk streaming separately from solver work. Clock diagnostics expose the backlog and time dropped by the latest scheduling decision. See the [monitor guide](GUIDE.md#performance-monitor).
 
 ### Initial paced measurements
 
@@ -145,7 +145,7 @@ The first run had a severe stall during hover, with a 608 ms maximum frame and 2
 
 ### Particle neighbor reuse
 
-The [particle solver](engine/src/fluid.rs) visits the grid during the density pass and keeps nearby particle indices in traversal order. Positions remain fixed until integration, so the force pass can reuse that list within the same substep. A water particle surrounded exclusively by water uses the same pressure and viscosity calculation without the material checks. The solver rebuilds the grid after each integration and skips the density pass when neither liquid nor wind is present.
+The [particle solver](../engine/src/fluid.rs) visits the grid during the density pass and keeps nearby particle indices in traversal order. Positions remain fixed until integration, so the force pass can reuse that list within the same substep. A water particle surrounded exclusively by water uses the same pressure and viscosity calculation without the material checks. The solver rebuilds the grid after each integration and skips the density pass when neither liquid nor wind is present.
 
 Each record holds density and up to 29 contacts in 64 bytes. The extra scratch space at 60,000 particles is about 3.4 MiB relative to storing density alone. Air, dry grains without a density calculation, crowded particles and input slices beyond the 16-bit index range use a full grid search. A separate dam test sampled 390,600 particle neighborhoods over 18 frames. Only 38.7% fit in the initial 13-contact record, while 97.6% fit in the 29-contact record. The original and revised dam simulations matched through 210 ticks.
 
@@ -216,7 +216,7 @@ The Workshop, gameplay API, Expedition checkpoints, performance monitor and dyna
 | 16 | **Ability editor.** [Build player abilities and world events](ABILITIES.md) and try them in a disposable Expedition range. | Fire a draft projectile through a test room, change its payload, trigger a guard on damage and resume a checkpoint with a shot in flight. |
 | 17 | **[Strata Studio](STUDIO.md)** manages projects, shares an asset browser across four editors and runs disposable previews. | Create a project, try a draft in Expedition, save, switch tools and export the eight definitions without changing the original pack or campaign. |
 
-Compare [benchmark and stress runs](README.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
+Compare [benchmark and stress runs](GUIDE.md#physics-and-verification) with the same seed, worker count, build profile and pacing mode. The Expedition benchmark excludes GPU uploads and presentation.
 
 ## Limits today
 

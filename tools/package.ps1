@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param([switch]$Offline)
 $ErrorActionPreference = 'Stop'
-Push-Location -LiteralPath $PSScriptRoot
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $previous = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
 try {
     $triple = 'x86_64-pc-windows-msvc'
@@ -22,18 +22,12 @@ try {
     New-Item -ItemType Directory -Path "$out/asset-pack" -Force | Out-Null
     Copy-Item -LiteralPath "$bin/main.exe" -Destination "$out/Matter Lab.exe"
     Copy-Item -LiteralPath "$bin/expedition.exe" -Destination "$out/Expedition.exe"
-    Copy-Item -LiteralPath "PORTABLE.txt" -Destination "$out/Read me.txt"
-    Copy-Item -LiteralPath "amber.bat" -Destination "$out/amber.bat"
-    Copy-Item -LiteralPath "world-editor.bat" -Destination "$out/world-editor.bat"
-    Copy-Item -LiteralPath "entity-editor.bat" -Destination "$out/entity-editor.bat"
-    Copy-Item -LiteralPath "material-editor.bat" -Destination "$out/material-editor.bat"
-    Copy-Item -LiteralPath "ability-editor.bat" -Destination "$out/ability-editor.bat"
+    Copy-Item -LiteralPath "docs/PORTABLE.txt" -Destination "$out/Read me.txt"
     Copy-Item -LiteralPath "studio.bat" -Destination "$out/studio.bat"
-    Copy-Item -LiteralPath "STUDIO.md" -Destination "$out/STUDIO.md"
-    Copy-Item -LiteralPath "ABILITIES.md" -Destination "$out/ABILITIES.md"
-    Copy-Item -LiteralPath "MATERIALS.md" -Destination "$out/MATERIALS.md"
-    Copy-Item -LiteralPath "ENTITIES.md" -Destination "$out/ENTITIES.md"
-    Copy-Item -LiteralPath "SCRIPTING.md" -Destination "$out/SCRIPTING.md"
+    New-Item -ItemType Directory -Path "$out/docs" | Out-Null
+    foreach ($guide in 'STUDIO','WORLDGEN','ABILITIES','MATERIALS','ENTITIES','SCRIPTING') {
+        Copy-Item -LiteralPath "docs/$guide.md" -Destination "$out/docs"
+    }
     Copy-Item -LiteralPath "engine/materials.json" -Destination "$out/asset-pack/materials.json"
     Copy-Item -LiteralPath "assets/creatures.json" -Destination "$out/asset-pack/creatures.json"
     Copy-Item -LiteralPath "assets/prefabs.json" -Destination "$out/asset-pack/prefabs.json"
@@ -41,7 +35,6 @@ try {
     Copy-Item -LiteralPath "assets/expedition.json" -Destination "$out/asset-pack/expedition.json"
     Copy-Item -LiteralPath "assets/expedition.rhai" -Destination "$out/asset-pack/expedition.rhai"
     Copy-Item -LiteralPath "assets/world.json" -Destination "$out/asset-pack/world.json"
-    Copy-Item -LiteralPath "WORLDGEN.md" -Destination "$out/WORLDGEN.md"
     $registry = Get-Content -LiteralPath 'assets/registry.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($creature in $registry.creatures.PSObject.Properties) {
         $creature.Value.PSObject.Properties.Remove('attack')

@@ -8,7 +8,9 @@ Open studio.bat to manage packs and switch between all four editors.
 Choose New project for a private copy of the built-in definitions.
 Pick a biome and click Playtest, or open an asset and try Play draft.
 Export pack writes eight definitions to a new folder under exports.
-See STUDIO.md for project folders, importing and disposable tests.
+Use Current pack to edit the files used by the regular game launchers.
+For a named project, use Play draft or Test in Lab to try your changes.
+See docs/STUDIO.md for project folders, importing and disposable tests.
 
 MATTER LAB
 Pick an experiment on the right. Scroll for more. Select a material along
@@ -32,39 +34,41 @@ Expedition saves every two minutes of play and on exit. Use Field kit,
 then Save to start a checkpoint yourself. Click Play to resume a saved run.
 
 ABILITY EDITOR
-Double-click ability-editor.bat. Launch Glacier bolt into the water,
+In Studio, click Abilities. Launch Glacier bolt into the water,
 change the payload and try again. In World events, choose Second wind
 and click Hit player. Save pack writes expedition.json. Restart Expedition
-and open Field kit, then Powers, to try your edits. See ABILITIES.md.
+and open Field kit, then Powers, to try your edits. See docs/ABILITIES.md.
 
 MATERIAL EDITOR
-Double-click material-editor.bat. Watch Moon dust mix with Water.
+In Studio, click Materials. Watch Moon dust mix with Water.
 Click Turns into, choose Gold and watch the particle counts change.
 Use Liquid, Grain or Gas to create your own substance. Click Save pack
-and restart the previews to load your changes. See MATERIALS.md.
+and restart the previews to load your changes. See docs/MATERIALS.md.
 
 ENTITY EDITOR
-Double-click entity-editor.bat. Create a creature variant, choose Attack
+In Studio, click Entities. Create a creature variant, choose Attack
 and try Volley. Click in the test area to move the target. Animation edits
 the shared skin. In Props select Frost capsule and choose Part settings.
 Try a different payload, click Test and click the capsule to kick it.
 Save pack writes the changed files. Restart the game to load your edits.
-Read ENTITIES.md for details.
+Read docs/ENTITIES.md for details.
 
 WORLDS
-Double-click amber.bat and choose Amber Refinery in the Field kit.
+In Studio, select the amber layout, choose Amber Refinery and click
+Playtest. To keep a campaign, run .\Expedition.exe --world amber --kit
+in PowerShell from the Strata folder. Pick Amber Refinery in the Field kit.
 Blast the resin still and the gold separator. Use the arrows below
 the destinations to reach the last biome. Amber saves separately.
 
 WORLD EDITOR
-Double-click world-editor.bat. Pick a layer and drag the map to explore.
+In Studio, click World. Pick a layer and drag the map to explore.
 Choose Paint templates to draw structures. Back to world lets you place
 copies. Playtest starts at the flag. Pick start lets you click a spot.
 Step advances one tick and pauses. Reset starts the test over. Back to
 editor discards the run and keeps your edits. Tests leave saves alone.
 Set default chooses the layout for Expedition.exe. Save world
 writes asset-pack/world.json. Restart Expedition to play the changes.
-The previous pack is kept as world.json.bak. See WORLDGEN.md for examples.
+The previous pack is kept as world.json.bak. See docs/WORLDGEN.md for examples.
 
 SETTINGS
 The sliders button near the frame rate opens settings and pauses the world.
@@ -86,19 +90,20 @@ ID or changing its phase can make a saved world or design unavailable.
 CREATURES AND PREFABS
 Edit asset-pack/creatures.json for movement, attacks and regional spawns.
 Edit asset-pack/prefabs.json for props and machines. Restart to reload.
-Keep the original IDs and skins for saved creatures. See ENTITIES.md for
+Keep the original IDs and skins for saved creatures. See docs/ENTITIES.md for
 examples, limits and how to validate an edit.
 
 SCRIPTING
 Try experiment 23, Signal works. Click Editor, then Script. Pick a
 function and click a rigid part to attach it. Edit asset-pack/behaviors.rhai
-and click Reload. Test runs a copy. See SCRIPTING.md for a snow cannon
+and click Reload. Test runs a copy. See docs/SCRIPTING.md for a snow cannon
 example. In Expedition, place a Fuse crate from Field kit, then kick it.
 Edit asset-pack/expedition.rhai for creature tactics, powers and events.
 Register powers and events in asset-pack/expedition.json. Restart to load
-the changes. SCRIPTING.md includes a Sand fan example.
+the changes. docs/SCRIPTING.md includes a Sand fan example.
 
 PORTABLE FILES
+Keep projects, exports and any custom asset-pack files when upgrading.
 Settings, saves and Workshop designs live beside the executables in
 settings, saves and workshop. Keep these folders when upgrading. To bring
 over an existing Strata world, copy these folders while both apps are closed.

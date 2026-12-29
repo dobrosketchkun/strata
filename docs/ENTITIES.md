@@ -2,7 +2,7 @@
 
 ## Visual editor
 
-Double-click **entity-editor.bat** in the project or the extracted Windows build. Start on another tab with `entity-editor.bat --animation` or `entity-editor.bat --props`. The roster supports scrolling and page arrows. Click the ends of a slider row for precise changes. Drag the slider for larger ones.
+Open **studio.bat** and click **Entities**. To jump to a specific creature or prop, select it under **Creatures**, **Animation** or **Props** in the asset browser. From source, you can also run `.\expedition.bat --entity-editor --animation` or `.\expedition.bat --entity-editor --props`. The roster supports scrolling and page arrows. Click the ends of a slider row for precise changes. Drag the slider for larger ones.
 
 ### Try a new creature
 
@@ -37,7 +37,7 @@ The editor reads the same asset directory as the game. Missing files start from 
 
 The portable build includes `asset-pack/creatures.json` and `asset-pack/prefabs.json`. For a source build, copy either file from `assets` into `asset-pack` beside the launchers. Both apps also accept a directory through `STRATA_ASSETS`. The files use UTF-8 JSON with `"version": 1`. Restart after editing.
 
-In a source checkout run `run.bat --check-entities` to check materials, creatures and prefabs together. In the portable folder use PowerShell to check the exit code.
+In a source checkout run `lab.bat --check-entities` to check materials, creatures and prefabs together. In the portable folder use PowerShell to check the exit code.
 
 ```powershell
 & '.\Matter Lab.exe' --check-entities | Out-Host

@@ -1,6 +1,6 @@
 # Material editor
 
-Double-click **material-editor.bat**. From a checkout you can also run `cargo run --locked --release --bin main -- --material-editor`. The silent editor loads `asset-pack/materials.json`, or the pack directory set by `STRATA_ASSETS`. If the file is missing, it starts with the bundled definitions.
+Open **studio.bat**, select a project and click **Materials**. From a checkout you can also run `cargo run --locked --release --bin main -- --material-editor`. The silent editor loads `asset-pack/materials.json`, or the pack directory set by `STRATA_ASSETS`. If the file is missing, it starts with the bundled definitions.
 
 ## Try a reaction
 

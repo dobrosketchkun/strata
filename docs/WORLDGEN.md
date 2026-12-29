@@ -1,10 +1,10 @@
 # Authoring Expedition worlds
 
-Double-click **amber.bat** and choose **Amber Refinery** in the Field kit. The left still holds resin and sun dust. The right separator contains gold and oil. Shoot through the timber below either tank to release the contents. Visit Pine Ridge and come back to see the damage persist. The arrows under the destinations turn the page.
+Open **studio.bat**, select the **amber** layout, choose **Amber Refinery** as the start biome and click **Playtest**. For a persistent campaign, run `.\expedition.bat --world amber --kit` from source or `.\Expedition.exe --world amber --kit` in the portable folder and choose **Amber Refinery** in the Field kit. The left still holds resin and sun dust. The right separator contains gold and oil. Shoot through the timber below either tank to release the contents. Visit Pine Ridge and come back to see the damage persist. The arrows under the destinations turn the page.
 
 ## Visual editor
 
-Double-click **world-editor.bat** in a checkout or an extracted Windows build. The editor opens the default layout. For a first experiment use the arrows at the top to select **amber**. You can also run `world-editor.bat --world amber --seed 37`. Use `--templates` to open the painter or `--population` to open the population tables.
+Open **studio.bat** and click **World**. The editor opens the selected layout. For a first experiment use the arrows at the top to select **amber**. You can also run `.\expedition.bat --world-editor --world amber --seed 37`. Use `--templates` to open the painter or `--population` to open the population tables.
 
 ### Try a new structure
 
@@ -12,7 +12,7 @@ Double-click **world-editor.bat** in a checkout or an extracted Windows build. T
 2. Select **Water** and drag a rectangle over part of the resin. Select **Lift rectangle** and click the water to reveal the resin again. **Undo** brings the water back. Right-click a painted cell to sample the material.
 3. Click **Back to world**. The copy follows your pointer. Click in open space away from the flag to place it. Each placement references the template. Future changes to that template appear at all of its placements.
 4. Click **Creature**, choose a creature with the arrows and click to place a fixed encounter. **Markers** shows gold circles at building origins and pink circles at encounter centers. Right-click a circle to remove that placement.
-5. Click **Save world**, then start **amber.bat**. Open the Field kit and visit **Amber Refinery**. Previewing another layout leaves the default launcher alone. Click **Set default** before saving to change which one it opens.
+5. Click **Save world**, return to **Projects**, select **amber** and start a playtest at **Amber Refinery**. To make the regular Expedition launcher use this layout, edit **Current pack** and click **Set default** before saving.
 
 ### Playtest a draft
 
@@ -22,7 +22,7 @@ Click **Playtest** on the map or in the template painter. Expedition opens in th
 - **Step** runs one simulation tick and pauses. Click it repeatedly to inspect a reaction or click **Play** to resume. **Reset** regenerates the same draft at the same start, including any chunks visited during the test.
 - **Back to editor** discards the entire run and restores the editor view with its history intact. Tests leave checkpoints, saved settings and world files alone. Use **Save world** in the editor to keep design changes.
 
-To open a test directly, run `world-editor.bat --world amber --playtest`. Add `--paused` to inspect tick zero.
+To open a test directly, run `.\expedition.bat --world-editor --world amber --playtest`. Add `--paused` to inspect tick zero.
 
 ### Navigate and edit
 

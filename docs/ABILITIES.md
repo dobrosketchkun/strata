@@ -1,6 +1,6 @@
 # Ability editor
 
-Double-click **ability-editor.bat** beside Expedition. From source you can also use `cargo run --locked --release --bin expedition -- --ability-editor`. The editor uses the current asset pack, including custom materials and creatures.
+Open **studio.bat**, select a project and click **Abilities**. From source you can also use `cargo run --locked --release --bin expedition -- --ability-editor`. The editor uses the current asset pack, including custom materials and creatures.
 
 ## Try the range
 

@@ -66,7 +66,7 @@ Actions use the part's position and orientation at the start of the call. Positi
 
 ## Checks and limits
 
-From source use `run.bat --check-scripts` to validate the pack and exercise each handler with idle and triggered inputs. In the portable directory use PowerShell.
+From source use `lab.bat --check-scripts` to validate the pack and exercise each handler with idle and triggered inputs. In the portable directory use PowerShell.
 
 ```powershell
 & '.\Matter Lab.exe' --check-scripts | Out-Host

@@ -30,4 +30,5 @@ debug = 1
 
 [[example]]
 name = "sound_check"
+path = "tools/sound_check.rs"
 required-features = ["audio"]
