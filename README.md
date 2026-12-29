@@ -10,7 +10,15 @@ Strata is a Rust engine for 2D worlds made of particles and destructible solids.
 | [Matter Lab](docs/GUIDE.md#matter-lab) | `lab.bat` | `Matter Lab.exe` |
 | [Expedition](docs/GUIDE.md#the-sump) | `expedition.bat` | `Expedition.exe` |
 
-Double-click a launcher in the project root. Source builds need stable Rust. For the portable build, extract `dist/Strata-Windows-x64.zip` into a writable folder. Both previews run silently.
+**Windows** is the only platform tested so far. Double-click a launcher in the project root with stable Rust installed, or extract `dist/Strata-Windows-x64.zip` into a writable folder for the portable build. Both previews run silently.
+
+**Linux and macOS** may work from source. With stable Rust installed, run the command for your app from the repository root.
+
+```sh
+cargo run --locked --release --bin expedition -- --studio  # Strata Studio
+cargo run --locked --release --bin main                    # Matter Lab
+cargo run --locked --release --bin expedition              # Expedition
+```
 
 **First project** — open Studio, click **New project**, choose a biome and click **Playtest**. Click an asset to edit it. **Play draft** lets you try unsaved changes in a temporary world.
 
