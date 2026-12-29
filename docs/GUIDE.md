@@ -4,7 +4,11 @@
 
 ## Run the apps
 
-Use stable Rust and run commands from the repository root. Cargo downloads locked dependencies on the first launch. Use release builds for interactive play.
+**Windows** is the only platform tested so far. You can use the launchers in a source checkout or extract the [portable Windows build](PORTABLE.txt) into a writable folder.
+
+**Linux and macOS** builds are untested. To try either platform, use the Cargo commands below. On Linux, the current windowing backend requires X11 or XWayland.
+
+For all source builds, install stable Rust and run commands from the repository root. Cargo downloads locked dependencies on the first launch. Use release builds for interactive play.
 
 | App | Windows launcher | Cargo command |
 | --- | --- | --- |
@@ -12,7 +16,14 @@ Use stable Rust and run commands from the repository root. Cargo downloads locke
 | Matter Lab | `lab.bat` | `cargo run --locked --release --bin main` |
 | Expedition | `expedition.bat` | `cargo run --locked --release --bin expedition` |
 
-Open an editor from Studio or run one of these commands directly on the current pack.
+To follow a `.bat` example on Linux or macOS, use the matching Cargo command and put the app's flags after `--`. These examples start the waterwheel in Matter Lab and open the Amber campaign with the Field kit in Expedition.
+
+```sh
+cargo run --locked --release --bin main -- --scene 17
+cargo run --locked --release --bin expedition -- --world amber --kit
+```
+
+Open an editor from Studio. On Windows, you can also run these commands directly on the current pack.
 
 | Tool | PowerShell in a source checkout | PowerShell in the portable folder |
 | --- | --- | --- |
@@ -24,7 +35,7 @@ Open an editor from Studio or run one of these commands directly on the current 
 
 ## Strata Studio
 
-Open **studio.bat**, choose **New project** or **Duplicate pack**, then browse the generated terrain and click an asset to edit it. Switch between World, Materials, Entities and Abilities in one workspace. **Play draft** runs Expedition with your unsaved edits. **Test in Lab** opens Matter Lab with the same pack. Tests leave campaign saves alone. [Manage projects and export a pack](STUDIO.md).
+Launch [Studio](#run-the-apps), choose **New project** or **Duplicate pack**, then browse the generated terrain and click an asset to edit it. Switch between World, Materials, Entities and Abilities in one workspace. **Play draft** runs Expedition with your unsaved edits. **Test in Lab** opens Matter Lab with the same pack. Tests leave campaign saves alone. [Manage projects and export a pack](STUDIO.md).
 
 ## Ability editor
 

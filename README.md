@@ -12,7 +12,7 @@ Strata is a Rust engine for 2D worlds made of particles and destructible solids.
 
 **Windows** is the only platform tested so far. Double-click a launcher in the project root with stable Rust installed, or extract `dist/Strata-Windows-x64.zip` into a writable folder for the portable build. Both previews run silently.
 
-**Linux and macOS** may work from source. With stable Rust installed, run the command for your app from the repository root.
+**Linux and macOS** may work from source. With stable Rust installed, run the command for your app from the repository root. See the [user guide](docs/GUIDE.md#run-the-apps) for Linux display requirements and how to pass launch options.
 
 ```sh
 cargo run --locked --release --bin expedition -- --studio  # Strata Studio
