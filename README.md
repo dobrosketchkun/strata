@@ -22,6 +22,10 @@ cargo run --locked --release --bin expedition              # Expedition
 
 **First project** — open Studio, click **New project**, choose a biome and click **Playtest**. Click an asset to edit it. **Play draft** lets you try unsaved changes in a temporary world.
 
+## Gameplay video
+
+https://github.com/user-attachments/assets/43dfc263-120b-46c6-aae6-816cdd5e6b66
+
 ## Screenshots
 
 Click any screenshot to open it at full size.
